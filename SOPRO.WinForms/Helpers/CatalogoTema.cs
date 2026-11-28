@@ -64,10 +64,40 @@ namespace SOPRO.WinForms.Helpers
             Label etiquetaBuscar,
             TextBox buscar,
             params CheckBox[] casillas)
+            => AplicarChromeBase(form, bandaTitulo, barraBotones, bandaFiltros, barraEstado, etiquetaBuscar, buscar,
+                casillas);
+
+        /// <summary>
+        /// Chrome completo del catálogo, variante con botones de opción en la
+        /// banda de filtros (issue #211, catálogo de matrices). Mismo
+        /// comportamiento que la sobrecarga de <see cref="CheckBox"/>; la banda
+        /// y el host flotante se visten idéntico.
+        /// </summary>
+        internal static void AplicarChrome(
+            Form form,
+            Panel bandaTitulo,
+            ToolStrip barraBotones,
+            Panel bandaFiltros,
+            StatusStrip barraEstado,
+            Label etiquetaBuscar,
+            TextBox buscar,
+            params RadioButton[] botones)
+            => AplicarChromeBase(form, bandaTitulo, barraBotones, bandaFiltros, barraEstado, etiquetaBuscar, buscar,
+                botones);
+
+        private static void AplicarChromeBase(
+            Form form,
+            Panel bandaTitulo,
+            ToolStrip barraBotones,
+            Panel bandaFiltros,
+            StatusStrip barraEstado,
+            Label etiquetaBuscar,
+            TextBox buscar,
+            object[] controlesFiltros)
         {
             bandaTitulo.BackColor = FondoBanda;
             AplicarBarraBotones(barraBotones);
-            AplicarBandaFiltros(bandaFiltros, etiquetaBuscar, buscar, casillas);
+            AplicarBandaFiltros(bandaFiltros, etiquetaBuscar, buscar, controlesFiltros);
             AplicarBarraEstado(barraEstado);
 
             // Al final: el host flotante aún no captura este valor.
@@ -171,7 +201,7 @@ namespace SOPRO.WinForms.Helpers
         }
 
         private static void AplicarBandaFiltros(
-            Panel banda, Label etiqueta, TextBox buscar, CheckBox[] casillas)
+            Panel banda, Label etiqueta, TextBox buscar, object[] controlesFiltros)
         {
             banda.BackColor = Superficie;
             etiqueta.ForeColor = Texto;
@@ -179,16 +209,32 @@ namespace SOPRO.WinForms.Helpers
             buscar.BackColor = Superficie;
             buscar.ForeColor = Tinta;
 
-            foreach (var casilla in casillas)
+            foreach (var control in controlesFiltros)
             {
-                if (casilla == null) continue;
-
-                // Sin UseVisualStyleBackColor el CheckBox ignora el BackColor
-                // teñido; con false, glifo y cara usan los colores del tema.
-                casilla.UseVisualStyleBackColor = false;
-                casilla.BackColor = Superficie;
-                casilla.ForeColor = Texto;
+                if (control is CheckBox casilla) AplicarCasilla(casilla);
+                else if (control is RadioButton boton) AplicarBotonOpcion(boton);
             }
+        }
+
+        private static void AplicarCasilla(CheckBox casilla)
+        {
+            // Sin UseVisualStyleBackColor el CheckBox ignora el BackColor
+            // teñido; con false, glifo y cara usan los colores del tema.
+            casilla.UseVisualStyleBackColor = false;
+            casilla.BackColor = Superficie;
+            casilla.ForeColor = Texto;
+        }
+
+        /// <summary>
+        /// Mismo tratamiento que las casillas: con
+        /// <c>UseVisualStyleBackColor</c> en false el glifo y la cara del
+        /// RadioButton toman los colores del tema en lugar del gris nativo.
+        /// </summary>
+        private static void AplicarBotonOpcion(RadioButton boton)
+        {
+            boton.UseVisualStyleBackColor = false;
+            boton.BackColor = Superficie;
+            boton.ForeColor = Texto;
         }
 
         private static void AplicarBarraEstado(StatusStrip barra)

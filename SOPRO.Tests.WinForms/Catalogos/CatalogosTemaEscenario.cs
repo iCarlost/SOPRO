@@ -61,8 +61,15 @@ internal sealed class CatalogosTemaEscenario : IDisposable
     public string DbPath { get; }
 
     public Form Crear(CatalogoBajoTema catalogo)
+        => Registrar(catalogo.Crear(Contexto, Proyecto.Id));
+
+    /// <summary>
+    /// Registra un formulario YA construido con un constructor específico (p. ej.
+    /// <c>FormMatrices</c> en modo embebido). El escenario sigue siendo dueño de
+    /// su ciclo de vida: lo cierra y libera al final con el DbContext vivo.
+    /// </summary>
+    public Form Registrar(Form form)
     {
-        Form form = catalogo.Crear(Contexto, Proyecto.Id);
         // El escenario es dueño de TODO formulario creado: los cierra y libera
         // al final, con el DbContext aún vivo. Así se ejecuta el FormClosed que
         // desuscribe FormDatosProyecto.DecimalesActualizados.
@@ -154,6 +161,44 @@ internal sealed record CatalogoBajoTema(
     string LblStatus,
     string[] Hosts)
 {
+    /// <summary>
+    /// Casillas del filtro que deben adoptar el tema. Los catálogos de insumos
+    /// usan las dos casillas históricas; el catálogo de matrices, botones de
+    /// opción (ver <see cref="BotonesOpcionFiltro"/>).
+    /// </summary>
+    public string[] CasillasFiltro { get; init; } = new[] { "chkSoloProyecto", "chkSoloMaestros" };
+
+    /// <summary>
+    /// Botones de opción de la banda de filtros que deben adoptar el tema
+    /// (issue #211). Vacío en los catálogos de insumos.
+    /// </summary>
+    public string[] BotonesOpcionFiltro { get; init; } = Array.Empty<string>();
+
+    /// <summary>
+    /// Escenario de FormMatrices (issue #211). Comparte chrome, rejilla,
+    /// hosts flotantes y ciclo de vida con los catálogos de insumos; la única
+    /// diferencia es el filtro por botones de opción (Todos/APU/Básicos/
+    /// Cuadrillas) en lugar de casillas.
+    /// </summary>
+    public static readonly CatalogoBajoTema Matrices = new(
+        "Matrices",
+        typeof(FormMatrices),
+        (ctx, proyectoId) => new FormMatrices(ctx, proyectoId),
+        Grid: "dgvMatrices",
+        PanelHeader: "panelTop",
+        PanelToolbar: "panelToolbar",
+        PanelFiltros: "panelFiltros",
+        LblTitulo: "lblTitulo",
+        LblBuscar: "lblBuscar",
+        TxtBuscar: "txtBuscar",
+        StatusStrip: "statusStrip",
+        LblStatus: "lblStatus",
+        Hosts: new[] { "panelTopHost", "panelToolbarHost", "panelFiltrosHost" })
+    {
+        CasillasFiltro = Array.Empty<string>(),
+        BotonesOpcionFiltro = new[] { "rbTodos", "rbSoloAPU", "rbSoloBasicos", "rbSoloCuadrillas" },
+    };
+
     public static readonly CatalogoBajoTema[] Todos =
     {
         new(
@@ -212,6 +257,7 @@ internal sealed record CatalogoBajoTema(
             StatusStrip: "statusStrip",
             LblStatus: "lblStatus",
             Hosts: new[] { "panelTopHost", "panelToolbarHost", "panelFiltrosHost" }),
+        Matrices,
     };
 }
 
