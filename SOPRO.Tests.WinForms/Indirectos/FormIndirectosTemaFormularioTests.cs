@@ -118,6 +118,43 @@ public class FormIndirectosTemaFormularioTests
             "Sin owner-draw: el strip y el cue de foco los pinta el nativo.");
     }
 
+    /// <summary>
+    /// Los tres porcentajes del resumen consumen los acentos de DATO de la
+    /// paleta activa (issue #213), no colores fijos locales: el mapeo
+    /// OC → AcentoInfo, Campo → AcentoAviso y Total → AcentoExito se verifica
+    /// sobre el formulario vivo en los tres presets.
+    ///
+    /// Se cubren los DOS niveles del contrato: <see cref="SoproTheme.Colors"/>
+    /// expone los tokens de la paleta activa y los rótulos del formulario usan
+    /// esa fachada (no una copia local ni un color del Designer).
+    /// </summary>
+    [DataTestMethod]
+    [DataRow("claro-azul")]
+    [DataRow("grafito")]
+    [DataRow("claro-verde")]
+    public void Formulario_ConCadaPreset_PorcentajesResumenUsanLosAcentosDeDato(string presetId)
+    {
+        Assert.IsTrue(SoproTheme.TryParsePreset(presetId, out var preset));
+        using EscenarioIndirectos escenario = new(preset);
+        var paleta = SoproTheme.GetPalette(preset);
+
+        // Fachada de la paleta activa: SoproTheme.Colors refleja los tokens.
+        Assert.AreEqual(paleta.AcentoInfo, SoproTheme.Colors.AcentoInfo,
+            $"{preset}: SoproTheme.Colors.AcentoInfo debe exponer el token de la paleta activa.");
+        Assert.AreEqual(paleta.AcentoAviso, SoproTheme.Colors.AcentoAviso,
+            $"{preset}: SoproTheme.Colors.AcentoAviso debe exponer el token de la paleta activa.");
+        Assert.AreEqual(paleta.AcentoExito, SoproTheme.Colors.AcentoExito,
+            $"{preset}: SoproTheme.Colors.AcentoExito debe exponer el token de la paleta activa.");
+
+        // Controles vivos: OC → AcentoInfo, Campo → AcentoAviso, Total → AcentoExito.
+        Assert.AreEqual(SoproTheme.Colors.AcentoInfo, escenario.Buscar("lblPorcentajeOC").ForeColor,
+            $"{preset}: % Oficina Central usa AcentoInfo.");
+        Assert.AreEqual(SoproTheme.Colors.AcentoAviso, escenario.Buscar("lblPorcentajeCampo").ForeColor,
+            $"{preset}: % Campo usa AcentoAviso.");
+        Assert.AreEqual(SoproTheme.Colors.AcentoExito, escenario.Buscar("lblPorcentajeTotal").ForeColor,
+            $"{preset}: % TOTAL INDIRECTOS usa AcentoExito.");
+    }
+
     // =====================================================================
     // Helpers
     // =====================================================================

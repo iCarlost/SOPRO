@@ -12,7 +12,7 @@ namespace SOPRO.WinForms.Helpers
         /// <summary>Azul SOPRO histórico. Es la paleta por omisión y la referencia exacta de regresión.</summary>
         ClaroAzul,
 
-        /// <summary>Grafito neutro suavizado con acentos de azul profundo (issue #209).</summary>
+        /// <summary>Grafito claro: preset neutral claro con acentos de azul profundo (issues #209 y #213).</summary>
         Grafito,
 
         /// <summary>Claro con acentos verde/teal.</summary>
@@ -138,6 +138,23 @@ namespace SOPRO.WinForms.Helpers
         /// </summary>
         public required Color RibbonPressed { get; init; }
 
+        // --- Acentos de dato (Indirectos, issue #213) ---
+
+        /// <summary>
+        /// Acento semántico de DATO: rótulo "% Oficina Central" del resumen de
+        /// Indirectos, sobre la tarjeta de resumen (<see cref="Surface"/>).
+        /// El valor por omisión reproduce el color histórico que estaba
+        /// codificado en el Designer, de modo que los presets que no lo
+        /// redefinen se ven EXACTAMENTE igual que antes.
+        /// </summary>
+        public Color AcentoInfo { get; init; } = Color.FromArgb(0x21, 0x96, 0xF3);
+
+        /// <summary>Acento semántico de DATO: rótulo "% Campo" de Indirectos.</summary>
+        public Color AcentoAviso { get; init; } = Color.FromArgb(0xFF, 0x98, 0x00);
+
+        /// <summary>Acento semántico de DATO: rótulo "% TOTAL INDIRECTOS" de Indirectos.</summary>
+        public Color AcentoExito { get; init; } = Color.FromArgb(0x4C, 0xAF, 0x50);
+
         // --- Vista previa (selectores de tema) ---
 
         public Color PreviewFondo => Surface;
@@ -217,73 +234,83 @@ namespace SOPRO.WinForms.Helpers
         };
 
         /// <summary>
-        /// Grafito (issue #209): grafito neutro suavizado. Superficies en grises
-        /// neutros (Surface #30363F) que acercan el chrome al blanco de las hojas
-        /// de datos sin superar el techo de contraste de los colores semánticos
-        /// fijos de Indirectos; acentos de marca, SelBg claro (negro impuesto por
-        /// DgvCeldaHelper) y primer plano claro se conservan.
+        /// Grafito claro (issue #213): preset neutral claro. Superficie blanca
+        /// (las hojas de datos y los campos de edición son blancos por
+        /// contrato), fondos y chrome en piedra neutra muy sutil, y banda de
+        /// encabezado/ribbon en grafito oscuro neutro con el mismo acento de
+        /// marca azul que rediseña #209, oscurecido para conservar el
+        /// contraste sobre el blanco (borde de celda activa ≥3:1). Los roles
+        /// semánticos de primer plano se adaptan a las superficies claras
+        /// (OnBrand blanco sobre grafito, OnSelection oscuro sobre SelBg claro,
+        /// Error del tema claro) y los acentos de dato de Indirectos se
+        /// oscurecen SOLO en este preset (aprobado por el usuario) para dar
+        /// ≥3:1 sobre el blanco.
         /// </summary>
         internal static readonly SoproTemaPaleta Grafito = new()
         {
             Preset = SoproTemaPreset.Grafito,
             Id = "grafito",
-            Nombre = "Grafito",
+            Nombre = "Grafito claro",
 
-            Brand = Color.FromArgb(0x7F, 0xA8, 0xEA),
-            BrandMd = Color.FromArgb(0x8F, 0xB3, 0xEA),
-            BrandLt = Color.FromArgb(0xA9, 0xC8, 0xF5),
-            BrandHover = Color.FromArgb(0x35, 0x68, 0xCF),
+            Brand = Color.FromArgb(0x1E, 0x40, 0xAF),
+            BrandMd = Color.FromArgb(0x2C, 0x5B, 0xC4),
+            BrandLt = Color.FromArgb(0x44, 0x79, 0xE0),
+            BrandHover = Color.FromArgb(0x1E, 0x3A, 0x8A),
 
-            Ink = Color.FromArgb(0xE6, 0xE9, 0xED),
-            Ink2 = Color.FromArgb(0xC6, 0xCC, 0xD4),
-            Muted = Color.FromArgb(0xA3, 0xAE, 0xBB),
+            Ink = Color.FromArgb(0x1A, 0x1D, 0x21),
+            Ink2 = Color.FromArgb(0x3A, 0x3F, 0x45),
+            Muted = Color.FromArgb(0x56, 0x5E, 0x67),
 
-            BgBase = Color.FromArgb(0x22, 0x26, 0x2C),
-            BgTint2 = Color.FromArgb(0x26, 0x2B, 0x32),
+            BgBase = Color.FromArgb(0xEC, 0xEE, 0xF0),
+            BgTint2 = Color.FromArgb(0xF0, 0xF2, 0xF3),
 
-            Surface = Color.FromArgb(0x30, 0x36, 0x3F),
-            SurfaceBorder = Color.FromArgb(0x45, 0x4C, 0x56),
+            Surface = Color.FromArgb(0xFF, 0xFF, 0xFF),
+            SurfaceBorder = Color.FromArgb(0xD5, 0xD9, 0xDE),
 
-            RowAlt = Color.FromArgb(0x36, 0x3C, 0x45),
-            GridLine = Color.FromArgb(0x45, 0x4C, 0x56),
-            SelBg = Color.FromArgb(0x9C, 0xC2, 0xF0),
+            RowAlt = Color.FromArgb(0xF4, 0xF6, 0xF7),
+            GridLine = Color.FromArgb(0xE3, 0xE6, 0xE9),
+            SelBg = Color.FromArgb(0xD3, 0xDC, 0xE3),
             OnSelection = Color.FromArgb(0x0B, 0x12, 0x20),
 
-            SidebarBg = Color.FromArgb(0x2A, 0x2F, 0x37),
-            SidebarHeaderBg = Color.FromArgb(0x27, 0x2C, 0x34),
-            RibbonSeparator = Color.FromArgb(0x45, 0x4C, 0x56),
-            Disabled = Color.FromArgb(0x8A, 0x97, 0xA8),
+            SidebarBg = Color.FromArgb(0xFA, 0xFA, 0xFB),
+            SidebarHeaderBg = Color.FromArgb(0xF0, 0xF1, 0xF3),
+            RibbonSeparator = Color.FromArgb(0xC9, 0xCE, 0xD4),
+            Disabled = Color.FromArgb(0x76, 0x7D, 0x85),
 
             HeaderDark = Color.FromArgb(0x22, 0x27, 0x2E),
-            HeaderBottom = Color.FromArgb(0x1A, 0x1F, 0x25),
+            HeaderBottom = Color.FromArgb(0x17, 0x1C, 0x22),
             RibbonText = Color.FromArgb(0xE2, 0xE8, 0xF0),
-            RibbonHover = Color.FromArgb(0x34, 0x3A, 0x44),
-            RibbonActive = Color.FromArgb(0x2C, 0x5B, 0xC4),
-            RibbonActiveHover = Color.FromArgb(0x24, 0x48, 0x9B),
-            RibbonDown = Color.FromArgb(0x1E, 0x3A, 0x8A),
-            RibbonActivePressed = Color.FromArgb(0x18, 0x2F, 0x6E),
-            RibbonDisabledIcon = Color.FromArgb(0x7C, 0x8F, 0xA8),
-            RibbonSeparatorDark = Color.FromArgb(0x4A, 0x50, 0x5A),
-            SidebarBg2 = Color.FromArgb(0x26, 0x2B, 0x32),
-            SidebarHeaderBg2 = Color.FromArgb(0x2A, 0x2F, 0x37),
-            SidebarHairline = Color.FromArgb(0x45, 0x4C, 0x56),
-            SidebarText = Color.FromArgb(0xC6, 0xCC, 0xD4),
-            SidebarTextGroup = Color.FromArgb(0xE6, 0xE9, 0xED),
-            SidebarActive = Color.FromArgb(0x3A, 0x41, 0x49),
+            RibbonHover = Color.FromArgb(0x33, 0x3A, 0x43),
+            RibbonActive = Color.FromArgb(0x2F, 0x35, 0x3D),
+            RibbonActiveHover = Color.FromArgb(0x27, 0x2C, 0x33),
+            RibbonDown = Color.FromArgb(0x1F, 0x24, 0x2A),
+            RibbonActivePressed = Color.FromArgb(0x19, 0x1E, 0x24),
+            RibbonDisabledIcon = Color.FromArgb(0x7C, 0x87, 0x94),
+            RibbonSeparatorDark = Color.FromArgb(0x3A, 0x41, 0x49),
+            SidebarBg2 = Color.FromArgb(0xF0, 0xF2, 0xF3),
+            SidebarHeaderBg2 = Color.FromArgb(0xEC, 0xEE, 0xF0),
+            SidebarHairline = Color.FromArgb(0xDD, 0xE0, 0xE4),
+            SidebarText = Color.FromArgb(0x3A, 0x3F, 0x45),
+            SidebarTextGroup = Color.FromArgb(0x1A, 0x1D, 0x21),
+            SidebarActive = Color.FromArgb(0xE4, 0xE8, 0xEC),
 
-            SubtitleText = Color.FromArgb(0xB7, 0xC6, 0xD8),
-            HeaderBg = Color.FromArgb(0x27, 0x2C, 0x34),
-            CenterBg = Color.FromArgb(0x26, 0x2B, 0x32),
-            SecondaryBg = Color.FromArgb(0x2C, 0x31, 0x3A),
-            SecondaryHoverBg = Color.FromArgb(0x39, 0x3F, 0x49),
-            GlyphIdle = Color.FromArgb(0x8A, 0x93, 0x9E),
-            HoverBg = Color.FromArgb(0x39, 0x3F, 0x49),
-            Glow = Color.FromArgb(0x30, 0x00, 0x00, 0x00),
+            SubtitleText = Color.FromArgb(0xB9, 0xC1, 0xCA),
+            HeaderBg = Color.FromArgb(0xEF, 0xF1, 0xF2),
+            CenterBg = Color.FromArgb(0xF5, 0xF6, 0xF7),
+            SecondaryBg = Color.FromArgb(0xED, 0xEF, 0xF1),
+            SecondaryHoverBg = Color.FromArgb(0xE2, 0xE5, 0xE8),
+            GlyphIdle = Color.FromArgb(0x8A, 0x92, 0x9C),
+            HoverBg = Color.FromArgb(0xE8, 0xEB, 0xEE),
+            Glow = Color.FromArgb(0x1E, 0x00, 0x00, 0x00),
 
-            OnBrand = Color.FromArgb(0xF8, 0xFA, 0xFC),
+            OnBrand = Color.FromArgb(0xFF, 0xFF, 0xFF),
             OnHeader = Color.FromArgb(0xF8, 0xFA, 0xFC),
-            Error = Color.FromArgb(0xFF, 0x9B, 0x93),
-            RibbonPressed = Color.FromArgb(0x35, 0x3B, 0x45),
+            Error = Color.FromArgb(0xB4, 0x23, 0x18),
+            RibbonPressed = Color.FromArgb(0xDF, 0xE3, 0xE7),
+
+            AcentoInfo = Color.FromArgb(0x1D, 0x4E, 0xD8),
+            AcentoAviso = Color.FromArgb(0xC2, 0x41, 0x0C),
+            AcentoExito = Color.FromArgb(0x15, 0x80, 0x3D),
         };
 
         /// <summary>

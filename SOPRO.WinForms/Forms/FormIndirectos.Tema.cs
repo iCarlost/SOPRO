@@ -9,7 +9,7 @@ namespace SOPRO.WinForms.Forms
     /// Tema del módulo de Indirectos (issue #205): viste el chrome y los
     /// controles propios del formulario con los tokens de la paleta activa
     /// del proceso (<see cref="SoproTheme"/>), coherente con los tres presets
-    /// (Azul claro, Grafito, Verde claro).
+    /// (Azul claro, Grafito claro, Verde claro).
     ///
     /// NO toca la cascada de formato de datos (colores de celda configurados
     /// por el usuario en BD, estilos de rol y overlays), el cálculo, la
@@ -145,8 +145,14 @@ namespace SOPRO.WinForms.Forms
 
             gbResumen.BackColor = SoproTheme.Colors.Surface;
             gbResumen.ForeColor = SoproTheme.Colors.Ink2;
-            // Los porcentajes (total/campo/oficina central) conservan sus
-            // colores semánticos de dato: sólo se les da fondo transparente.
+            // Los porcentajes (total/campo/oficina central) conservan su
+            // semántica de color de dato, pero resuelta contra la paleta
+            // activa (issue #213): en los presets que no la redefinen el
+            // token reproduce el color histórico del Designer, y en Grafito
+            // claro usa variantes oscuras con ≥3:1 sobre el blanco.
+            lblPorcentajeTotal.ForeColor = SoproTheme.Colors.AcentoExito;
+            lblPorcentajeCampo.ForeColor = SoproTheme.Colors.AcentoAviso;
+            lblPorcentajeOC.ForeColor = SoproTheme.Colors.AcentoInfo;
             lblPorcentajeTotal.BackColor = Color.Transparent;
             lblPorcentajeCampo.BackColor = Color.Transparent;
             lblPorcentajeOC.BackColor = Color.Transparent;

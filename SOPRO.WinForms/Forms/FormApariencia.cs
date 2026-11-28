@@ -182,7 +182,7 @@ namespace SOPRO.WinForms.Forms
             var filas = new (SoproTemaPreset Preset, string Etiqueta)[]
             {
                 (SoproTemaPreset.ClaroAzul, "Claro azul (predeterminado)"),
-                (SoproTemaPreset.Grafito, "Oscuro grafito"),
+                (SoproTemaPreset.Grafito, "Grafito claro"),
                 (SoproTemaPreset.ClaroVerde, "Claro verde")
             };
 

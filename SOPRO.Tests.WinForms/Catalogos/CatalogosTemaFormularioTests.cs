@@ -232,8 +232,8 @@ public class CatalogosTemaFormularioTests
         Assert.AreEqual(paleta.GridLine, grid.GridColor, $"{etiqueta}: líneas de la rejilla.");
 
         // El zebra de filas alternas NO es un rol del tema en esta migración:
-        // se conserva el gris histórico (#F5F5F5) para no volver ilegible el
-        // texto negro que el usuario persiste por columna en Grafito.
+        // se conserva el gris histórico (#F5F5F5) para que el texto negro que
+        // el usuario persiste por columna siga legible en los tres presets.
         Assert.AreEqual(
             Color.FromArgb(245, 245, 245).ToArgb(),
             grid.AlternatingRowsDefaultCellStyle.BackColor.ToArgb(),
@@ -262,11 +262,11 @@ public class CatalogosTemaFormularioTests
     /// <summary>
     /// Regresión del tablero de ajedrez en la zona de relleno: <c>colDummy</c>
     /// es la columna Fill sin datos ni encabezado que cierra el ancho. Sin su
-    /// propio fondo hereda el <c>DefaultCellStyle</c> del tema (oscuro en
-    /// Grafito) en las filas pares mientras el zebra legacy pinta las impares,
-    /// dejando una franja ajedrezada a la derecha de la hoja. Debe continuar el
-    /// mismo ritmo que las columnas de datos: blanco en filas pares y #F5F5F5
-    /// en impares. No se valida geometría ni formato persistido del usuario.
+    /// propio fondo hereda el <c>DefaultCellStyle</c> del tema mientras el
+    /// zebra legacy pinta las impares, dejando una franja ajedrezada a la
+    /// derecha de la hoja. Debe continuar el mismo ritmo que las columnas de
+    /// datos: blanco en filas pares y #F5F5F5 en impares. No se valida
+    /// geometría ni formato persistido del usuario.
     /// </summary>
     private static void AssertarColumnaRelleno(
         Form form, CatalogoBajoTema catalogo, string contexto)
