@@ -124,19 +124,55 @@ public class FormIndirectosTemaTests
     }
 
     /// <summary>
-    /// Los tres porcentajes del resumen conservan los colores semánticos FIJOS
-    /// del diseñador (no son configurables por el usuario). Contra la superficie
-    /// OSCURA de Grafito (gbResumen toma Surface) deben seguir legibles: texto
-    /// grande en negrita, mínimo 3:1. Sobre los claros son el look histórico.
+    /// Los tres porcentajes del resumen usan acentos de DATO resueltos por la
+    /// paleta activa (issue #213). La tarjeta gbResumen toma Surface, que en
+    /// Grafito claro es BLANCA como las hojas de datos; por eso el preset
+    /// redefine variantes oscuras aprobadas que alcanzan ≥3:1 (texto grande en
+    /// negrita) sobre esa superficie. No se relaja el umbral: los presets
+    /// claros históricos conservan sus colores fijos en la prueba siguiente.
     /// </summary>
     [TestMethod]
-    public void Tema_PorcentajesResumenLegiblesSobreLaSuperficieOscura()
+    public void Tema_PorcentajesResumenLegiblesSobreLaSuperficieClara()
     {
         var p = SoproTheme.GetPalette(SoproTemaPreset.Grafito);
 
-        AssertContraste(Color.FromArgb(33, 150, 243), p.Surface, 3.0, "Grafito: % Oficina Central");
-        AssertContraste(Color.FromArgb(255, 152, 0), p.Surface, 3.0, "Grafito: % Campo");
-        AssertContraste(Color.FromArgb(76, 175, 80), p.Surface, 3.0, "Grafito: % Total");
+        Assert.AreEqual(Color.White.ToArgb(), p.Surface.ToArgb(),
+            "Grafito claro: la tarjeta de resumen (gbResumen) es blanca.");
+
+        // Mapeo del formulario: OC → AcentoInfo, Campo → AcentoAviso, Total → AcentoExito.
+        AssertContraste(p.AcentoInfo, p.Surface, 3.0, "Grafito claro: % Oficina Central");
+        AssertContraste(p.AcentoAviso, p.Surface, 3.0, "Grafito claro: % Campo");
+        AssertContraste(p.AcentoExito, p.Surface, 3.0, "Grafito claro: % TOTAL INDIRECTOS");
+
+        // Las variantes aprobadas son MÁS OSCURAS que los fijos históricos: es
+        // el cambio que las hace legibles sobre el blanco.
+        Assert.IsTrue(Luminancia(p.AcentoInfo) < Luminancia(Color.FromArgb(33, 150, 243)),
+            "Grafito claro: AcentoInfo debe ser una variante oscura del azul histórico.");
+        Assert.IsTrue(Luminancia(p.AcentoAviso) < Luminancia(Color.FromArgb(255, 152, 0)),
+            "Grafito claro: AcentoAviso debe ser una variante oscura del ámbar histórico.");
+        Assert.IsTrue(Luminancia(p.AcentoExito) < Luminancia(Color.FromArgb(76, 175, 80)),
+            "Grafito claro: AcentoExito debe ser una variante oscura del verde histórico.");
+    }
+
+    /// <summary>
+    /// Azul claro y Verde claro quedan FUERA del rediseño de Grafito (#213):
+    /// sus tres porcentajes conservan byte a byte los colores fijos históricos
+    /// del Designer.
+    /// </summary>
+    [TestMethod]
+    public void Tema_PorcentajesResumenConservanLosColoresFijosHistoricosFueraDeGrafito()
+    {
+        foreach (var preset in new[] { SoproTemaPreset.ClaroAzul, SoproTemaPreset.ClaroVerde })
+        {
+            var p = SoproTheme.GetPalette(preset);
+
+            Assert.AreEqual(Color.FromArgb(33, 150, 243), p.AcentoInfo,
+                $"{preset}: % Oficina Central conserva el color fijo histórico.");
+            Assert.AreEqual(Color.FromArgb(255, 152, 0), p.AcentoAviso,
+                $"{preset}: % Campo conserva el color fijo histórico.");
+            Assert.AreEqual(Color.FromArgb(76, 175, 80), p.AcentoExito,
+                $"{preset}: % TOTAL INDIRECTOS conserva el color fijo histórico.");
+        }
     }
 
     /// <summary>

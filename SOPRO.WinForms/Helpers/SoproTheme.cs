@@ -162,6 +162,16 @@ namespace SOPRO.WinForms.Helpers
 
             /// <summary>Color semantico de error (texto y glifos), legible sobre las superficies del dialogo.</summary>
             public static Color Error => CurrentPalette.Error;
+
+            // --- Acentos de dato (Indirectos, issue #213) ---
+            /// <summary>Acento de dato: rótulo "% Oficina Central" del resumen de Indirectos.</summary>
+            public static Color AcentoInfo => CurrentPalette.AcentoInfo;
+
+            /// <summary>Acento de dato: rótulo "% Campo" del resumen de Indirectos.</summary>
+            public static Color AcentoAviso => CurrentPalette.AcentoAviso;
+
+            /// <summary>Acento de dato: rótulo "% TOTAL INDIRECTOS" del resumen de Indirectos.</summary>
+            public static Color AcentoExito => CurrentPalette.AcentoExito;
         }
 
         /// <summary>

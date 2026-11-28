@@ -45,11 +45,11 @@ public class FormDiagnosticoFatalTests
         using var dialogo = new FormDiagnosticoFatal(CodigoPrueba, CarpetaPrueba, AbrirCarpetaSinEfecto);
 
         // El cromo del diálogo fatal debe consumir los ROLES de primer plano
-        // (no Surface como texto): en el preset Grafito Surface es oscuro y el
-        // rótulo/acción quedarían ilegibles si se volviera a usar como color de
-        // texto. Con la paleta por omisión ambos pares coinciden, así que la
-        // prueba queda anclada al token y se vuelve discriminante en cualquier
-        // otro preset activo.
+        // (no Surface como texto): Surface es un valor de FONDO y puede ser
+        // blanco (Grafito claro, #213), así que usarlo como color de texto
+        // dejaría ilegible el rótulo/acción. Con la paleta por omisión ambos
+        // pares coinciden, así que la prueba queda anclada al token y se vuelve
+        // discriminante en cualquier otro preset activo.
         var titulo = ObtenerControles<Label>(dialogo)
             .Single(etiqueta => ReferenceEquals(etiqueta.Font, SoproTheme.Fonts.DialogTitle));
         Assert.AreEqual(SoproTheme.Colors.OnHeader, titulo.ForeColor,

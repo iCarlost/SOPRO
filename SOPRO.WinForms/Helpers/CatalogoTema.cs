@@ -42,7 +42,7 @@ namespace SOPRO.WinForms.Helpers
         /// y sobre el que alterna el zebra histórico <c>#F5F5F5</c> de
         /// <c>ConfigurarGrid</c>. NO es un token del tema: es la constante
         /// legacy que mantiene la hoja coherente en los tres presets (los
-        /// claros ya son blancos; en Grafito la hoja de datos permanece clara
+        /// tres son claros y la hoja de datos permanece blanca en todos,
         /// porque el formato persistido se respeta tal cual).
         /// </summary>
         private static readonly Color FondoHojaLegacy = Color.White;
@@ -159,7 +159,7 @@ namespace SOPRO.WinForms.Helpers
         /// cierra el ancho sobrante de la rejilla.
         ///
         /// Sin estilo propio, sus filas pares heredan el fondo de superficie
-        /// (oscuro en Grafito) mientras el zebra claro de <c>ConfigurarGrid</c>
+        /// del preset mientras el zebra claro de <c>ConfigurarGrid</c>
         /// impone el suyo en las impares: tablero de ajedrez en toda la zona
         /// vacía. Se le da el fondo base legacy
         /// (<see cref="FondoHojaLegacy"/>) para que el zebra alterne sobre él y

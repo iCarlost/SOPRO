@@ -50,8 +50,15 @@ public class FormAparienciaTests
 
         Assert.AreEqual(3, opciones.Count, "El diálogo ofrece exactamente tres presets.");
         CollectionAssert.AreEquivalent(
-            new[] { "Claro azul (predeterminado)", "Oscuro grafito", "Claro verde" },
+            new[] { "Claro azul (predeterminado)", "Grafito claro", "Claro verde" },
             opciones.Select(opcion => opcion.Text).ToArray());
+
+        // El nombre visible de Grafito claro es el aprobado (#213) y coincide
+        // con el Nombre de su paleta: la fuente de verdad no se duplica.
+        var opcionGrafito = opciones.Single(opcion => Equals(opcion.Tag, SoproTemaPreset.Grafito));
+        Assert.AreEqual("Grafito claro", opcionGrafito.Text);
+        Assert.AreEqual(SoproTheme.GetPalette(SoproTemaPreset.Grafito).Nombre, opcionGrafito.Text,
+            "La opción visible debe reflejar el Nombre de la paleta del preset.");
 
         // Semántica accesible: las opciones viven en un GroupBox con el
         // rotulo del grupo y navegan por flechas de forma nativa.
@@ -101,7 +108,7 @@ public class FormAparienciaTests
         var directorio = DirectorioTemporal();
         using (var preparacion = new FormApariencia(new SoproTemaStore(directorio)))
         {
-            preparacion.EnumerarOpciones().Single(opcion => opcion.Text == "Oscuro grafito").Checked = true;
+            preparacion.EnumerarOpciones().Single(opcion => opcion.Text == "Grafito claro").Checked = true;
             Mostrar(preparacion);
             preparacion.BotonPie("Guardar").PerformClick();
         }
@@ -111,8 +118,14 @@ public class FormAparienciaTests
             Assert.AreEqual(SoproTemaPreset.Grafito, dialogo.Store.Load(),
                 "El almacén reporta la preferencia persistida.");
             var marcada = dialogo.EnumerarOpciones().Single(opcion => opcion.Checked);
-            Assert.AreEqual("Oscuro grafito", marcada.Text,
+            Assert.AreEqual("Grafito claro", marcada.Text,
                 "La selección inicial refleja la elección guardada del inicio anterior.");
+
+            // El nombre visible cambió (#213), pero el ID persistido NO: el
+            // archivo sigue guardando "grafito" para no romper preferencias.
+            Assert.AreEqual("grafito", SoproTheme.GetPresetId(SoproTemaPreset.Grafito));
+            StringAssert.Contains(File.ReadAllText(Path.Combine(directorio, SoproTemaStore.NombreArchivo)),
+                "\"grafito\"", "El almacén debe conservar el ID estable 'grafito'.");
         }
     }
 
@@ -145,7 +158,7 @@ public class FormAparienciaTests
 
         // Seleccionar y guardar NO toca el tema activo: el diálogo nunca
         // llama a InitializePalette.
-        dialogo.EnumerarOpciones().Single(opcion => opcion.Text == "Oscuro grafito").Checked = true;
+        dialogo.EnumerarOpciones().Single(opcion => opcion.Text == "Grafito claro").Checked = true;
         Mostrar(dialogo);
         dialogo.BotonPie("Guardar").PerformClick();
 
