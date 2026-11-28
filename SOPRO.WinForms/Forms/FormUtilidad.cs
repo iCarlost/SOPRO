@@ -161,6 +161,7 @@ namespace SOPRO.WinForms.Forms
             _context = context ?? throw new ArgumentNullException(nameof(context));
             _proyecto = proyecto ?? throw new ArgumentNullException(nameof(proyecto));
             InitializeComponent();
+            AplicarTema();
             AplicarSuperficiesRedondeadas();
             new EditableReportTitleHelper(_context, panelTop, lblTitulo, () => _proyecto.Id, ReportTitleModuleKeys.Utilidad).Attach();
             lblProyecto.Text = _proyecto.Nombre ?? $"Proyecto #{_proyecto.Id}";
