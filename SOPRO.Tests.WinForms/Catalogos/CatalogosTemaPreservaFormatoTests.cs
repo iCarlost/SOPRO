@@ -19,7 +19,7 @@ namespace SOPRO.Tests.WinForms.Catalogos;
 /// formato numérico) debe sobrevivir a la construcción real del formulario, a
 /// la reconstrucción de columnas (<c>ConfigurarGrid()</c>) y a una nueva
 /// construcción (reaplicación del tema) en los tres presets, sin reescribirse
-/// en la base.
+/// en la base. Issue #211 extiende la misma garantía a FormMatrices.
 ///
 /// La baseline se toma DESPUÉS del setup y se relee con un contexto NUEVO:
 /// no se asume nada del change tracker. Los colores de celda y su persistencia
@@ -67,6 +67,11 @@ public class CatalogosTemaPreservaFormatoTests
             {
                 new ColumnaPersistida("Clave", "col_Clave", EstiloClave),
                 new ColumnaPersistida("CostoHorario", "col_CostoHorario", EstiloNumerico),
+            },
+            ["Matrices"] = new[]
+            {
+                new ColumnaPersistida("Clave", "col_Clave", EstiloClave),
+                new ColumnaPersistida("CostoDirecto", "col_CostoDirecto", EstiloNumerico),
             },
         };
 
@@ -117,6 +122,7 @@ public class CatalogosTemaPreservaFormatoTests
         ColumnasManoObraHelper.CrearColumnasPredeterminadas(ctx, proyectoId);
         ColumnasHerramientaHelper.CrearColumnasPredeterminadas(ctx, proyectoId);
         ColumnasMaquinariaHelper.CrearColumnasPredeterminadas(ctx, proyectoId);
+        ColumnasMatrizHelper.CrearColumnasPredeterminadas(ctx, proyectoId);
 
         foreach (ColumnaMaterial columna in ctx.ColumnasMaterial.Where(c => c.ProyectoId == proyectoId).ToList())
             if (ColumnasPorCatalogo["Materiales"].FirstOrDefault(c => c.NombreInterno == columna.NombreInterno) is { } cfg)
@@ -132,6 +138,10 @@ public class CatalogosTemaPreservaFormatoTests
 
         foreach (ColumnaMaquinaria columna in ctx.ColumnasMaquinaria.Where(c => c.ProyectoId == proyectoId).ToList())
             if (ColumnasPorCatalogo["Maquinaria"].FirstOrDefault(c => c.NombreInterno == columna.NombreInterno) is { } cfg)
+                Personalizar(columna, cfg.Estilo);
+
+        foreach (ColumnaMatriz columna in ctx.ColumnasMatriz.Where(c => c.ProyectoId == proyectoId).ToList())
+            if (ColumnasPorCatalogo["Matrices"].FirstOrDefault(c => c.NombreInterno == columna.NombreInterno) is { } cfg)
                 Personalizar(columna, cfg.Estilo);
 
         ctx.SaveChanges();
@@ -184,6 +194,21 @@ public class CatalogosTemaPreservaFormatoTests
             () => columna.FechaModificacion = new DateTime(2026, 2, 2));
 
     private static void Personalizar(ColumnaMaquinaria columna, EstiloEsperado estilo)
+        => AsignarEstilo(
+            estilo,
+            v => columna.ColorFondo = v,
+            v => columna.ColorFuente = v,
+            v => columna.NombreFuente = v,
+            v => columna.TamanoFuente = v,
+            v => columna.Negrita = v,
+            v => columna.Cursiva = v,
+            v => columna.WrapTexto = v,
+            v => columna.FormatoNumerico = v,
+            v => columna.AlineacionVertical = v,
+            () => columna.Alineacion = AlineacionColumna.Derecha,
+            () => columna.FechaModificacion = new DateTime(2026, 2, 2));
+
+    private static void Personalizar(ColumnaMatriz columna, EstiloEsperado estilo)
         => AsignarEstilo(
             estilo,
             v => columna.ColorFondo = v,
@@ -297,6 +322,13 @@ public class CatalogosTemaPreservaFormatoTests
                     c.NombreInterno, c.ColorFondo, c.ColorFuente, c.NombreFuente,
                     c.TamanoFuente, c.Negrita, c.Cursiva, c.WrapTexto,
                     c.FormatoNumerico, c.Alineacion, c.AlineacionVertical))
+                .ToList(),
+            Matrices: ctx.ColumnasMatriz.AsNoTracking()
+                .Where(c => c.ProyectoId == proyectoId).OrderBy(c => c.Orden)
+                .Select(c => new FilaPersistida(
+                    c.NombreInterno, c.ColorFondo, c.ColorFuente, c.NombreFuente,
+                    c.TamanoFuente, c.Negrita, c.Cursiva, c.WrapTexto,
+                    c.FormatoNumerico, c.Alineacion, c.AlineacionVertical))
                 .ToList());
     }
 
@@ -309,6 +341,7 @@ public class CatalogosTemaPreservaFormatoTests
         AssertarTabla(baseline.ManoObra, actual.ManoObra, $"{contexto}: ColumnasManoObra");
         AssertarTabla(baseline.Herramientas, actual.Herramientas, $"{contexto}: ColumnasHerramienta");
         AssertarTabla(baseline.Maquinaria, actual.Maquinaria, $"{contexto}: ColumnasMaquinaria");
+        AssertarTabla(baseline.Matrices, actual.Matrices, $"{contexto}: ColumnasMatriz");
     }
 
     private static void AssertarTabla(
@@ -349,5 +382,6 @@ public class CatalogosTemaPreservaFormatoTests
         IReadOnlyList<FilaPersistida> Materiales,
         IReadOnlyList<FilaPersistida> ManoObra,
         IReadOnlyList<FilaPersistida> Herramientas,
-        IReadOnlyList<FilaPersistida> Maquinaria);
+        IReadOnlyList<FilaPersistida> Maquinaria,
+        IReadOnlyList<FilaPersistida> Matrices);
 }

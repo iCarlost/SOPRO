@@ -97,6 +97,12 @@ namespace SOPRO.WinForms.Forms
             });
 
             _cargandoColumnas = false;
+
+            // Chrome de rejilla (issue #211): al final, tras reconstruir las
+            // columnas, para que reaplique sobre los colores duros que
+            // ConfigurarGrid y el CRUD vuelven a fijar. No toca el zebra
+            // legacy ni el formato persistido por columna.
+            CatalogoTema.AplicarGrid(dgvMatrices);
         }
 
         /// <summary>

@@ -15,6 +15,10 @@ namespace SOPRO.Tests.WinForms.Catalogos;
 /// status y rejilla) y que la reconfiguración real de columnas
 /// (<c>ConfigurarGrid()</c>) reaplique el chrome de la rejilla.
 ///
+/// Issue #211 registra además FormMatrices en el mismo escenario: comparte
+/// chrome, rejilla y hosts flotantes; solo cambia su filtro (botones de opción
+/// en lugar de casillas).
+///
 /// No se inspeccionan colores de COLUMNA/CELDA como roles del tema: esos
 /// colores son datos del usuario y tienen su propia prueba de preservación.
 /// El color del título lo administra <c>EditableReportTitleHelper</c> con el
@@ -181,7 +185,7 @@ public class CatalogosTemaFormularioTests
         Assert.AreEqual(paleta.Surface, caja.BackColor, $"{etiqueta}: fondo del campo de búsqueda.");
         Assert.AreEqual(paleta.Ink, caja.ForeColor, $"{etiqueta}: texto del campo de búsqueda.");
 
-        foreach (string nombreCheck in new[] { "chkSoloProyecto", "chkSoloMaestros" })
+        foreach (string nombreCheck in catalogo.CasillasFiltro)
         {
             var check = (CheckBox)CatalogosTemaEntorno.Buscar(form, nombreCheck);
             Assert.IsFalse(check.UseVisualStyleBackColor,
@@ -190,6 +194,20 @@ public class CatalogosTemaFormularioTests
                 $"{etiqueta}: fondo de '{nombreCheck}'.");
             Assert.AreEqual(paleta.Ink2, check.ForeColor,
                 $"{etiqueta}: texto de '{nombreCheck}'.");
+        }
+
+        // Issue #211: el catálogo de matrices filtra con botones de opción. Se
+        // exige el mismo tratamiento que las casillas (sin el gris nativo de
+        // UseVisualStyleBackColor) para que la banda quede íntegramente teñida.
+        foreach (string nombreBoton in catalogo.BotonesOpcionFiltro)
+        {
+            var boton = (RadioButton)CatalogosTemaEntorno.Buscar(form, nombreBoton);
+            Assert.IsFalse(boton.UseVisualStyleBackColor,
+                $"{etiqueta}: '{nombreBoton}' debe usar los colores del tema.");
+            Assert.AreEqual(paleta.Surface, boton.BackColor,
+                $"{etiqueta}: fondo de '{nombreBoton}'.");
+            Assert.AreEqual(paleta.Ink2, boton.ForeColor,
+                $"{etiqueta}: texto de '{nombreBoton}'.");
         }
     }
 

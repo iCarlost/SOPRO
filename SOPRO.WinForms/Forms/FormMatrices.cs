@@ -97,6 +97,13 @@ namespace SOPRO.WinForms.Forms
             InitializeComponent();
             FormRenderHelper.OptimizeForGridRendering(this);
 
+            // Chrome del catálogo (issue #211): antes de
+            // AplicarSuperficiesRedondeadas, porque ChromeFlotanteHost captura
+            // el BackColor del form al construirse. El modo embebido sigue
+            // ocultando panelTop/btnCerrar después de esto.
+            CatalogoTema.AplicarChrome(this, panelTop, panelToolbar, panelFiltros, statusStrip, lblBuscar, txtBuscar,
+                rbTodos, rbSoloAPU, rbSoloBasicos, rbSoloCuadrillas);
+
             _context = context ?? throw new ArgumentNullException(nameof(context));
             _deleteMatricesBatch = new DeleteMatricesBatch(_factory);
             _previewMatricesBatchDeletion = new PreviewMatricesBatchDeletion(_factory);
