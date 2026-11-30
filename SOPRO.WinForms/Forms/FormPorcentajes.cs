@@ -25,7 +25,12 @@ namespace SOPRO.WinForms.Forms
             _proyecto = proyecto ?? throw new ArgumentNullException(nameof(proyecto));
             FormatoHelper.EstablecerProyecto(_proyecto);
             InitializeComponent();
+            // Tema (#229): el BackColor va ANTES de hospedar el chrome para que
+            // el host capture el aire temático; el resto del tema se aplica
+            // después, sobre el chrome ya alojado.
+            BackColor = SoproTheme.Colors.CenterBg;
             AplicarSuperficiesRedondeadas();
+            AplicarTema();
             //CrearBotonFinanciamiento();
         }
 
