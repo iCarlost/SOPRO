@@ -111,7 +111,13 @@ namespace SOPRO.WinForms.Forms
             _context = context;
             _proyectoId = proyectoId;
             InitializeComponent();
+            // El host flotante captura el Form.BackColor como aire de la
+            // tarjeta: fijarlo ANTES de hospedar (issue #221).
+            BackColor = SoproTheme.Colors.CenterBg;
             AplicarSuperficiesRedondeadas();
+            // Tema del chrome del módulo (después de hospedar: el host ya
+            // capturó el BackColor; el header se viste dentro del host).
+            AplicarTema();
 
             // Cargar proyecto
             _proyecto = _context.Proyectos.Find(_proyectoId);
