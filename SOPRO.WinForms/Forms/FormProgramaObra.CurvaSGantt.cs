@@ -350,6 +350,12 @@ namespace SOPRO.WinForms.Forms
             _dgvCurvaS.Columns.Add(new DataGridViewTextBoxColumn { Name = "colCurvaPctFinAcum", DataPropertyName = nameof(CurvaSRowDto.PorcentajeAcumulado), HeaderText = "% financiero acumulado", Width = 130, DefaultCellStyle = new DataGridViewCellStyle { Format = "N2" } });
             _dgvCurvaS.DataSource = _curvaS;
             AplicarVistaCurvaS();
+            // Tema (#227): AplicarEstiloSOPRO/DgvCeldaHelper de arriba re-fijan
+            // tokens duros tras cada reconstrucción de columnas, así que el
+            // chrome de rejilla de ESTE grid se reaplica al final de cada
+            // llamada (idempotente). No toca vistas, columnas, datos, resumen
+            // ni gráfica.
+            AplicarTemaGridCurvaS();
         }
 
         private void AplicarVistaCurvaS()
