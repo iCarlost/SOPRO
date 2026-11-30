@@ -7,6 +7,7 @@ using SOPRO.Application.Services.Reporting;
 using SOPRO.Application.UseCases.Reporting;
 using SOPRO.Core.Entities;
 using SOPRO.WinForms.Forms;
+using SOPRO.WinForms.Helpers;
 
 namespace SOPRO.WinForms.Services
 {
@@ -21,9 +22,19 @@ namespace SOPRO.WinForms.Services
 
     internal sealed class ExplosionGridRenderService
     {
-        private static readonly Color HeaderBaseBackColor = Color.FromArgb(51, 51, 76);
-        private static readonly Color HeaderBaseForeColor = Color.White;
-        private static readonly Color HeaderBorderColor = Color.FromArgb(200, 200, 200);
+        // Fallback del encabezado EN PANTALLA cuando la columna no tiene color
+        // explícito (centinelas #FFFFFF/#000000): tokens del tema (issue #221),
+        // mismo rol que el #33334C/blanco histórico. Resueltos en cada uso (no
+        // instantáneos): la paleta se fija en el arranque, después de cargar
+        // este tipo. Los colores EXPLÍCITOS persistidos conservan su
+        // precedencia en PaintHeader; el estilo de PDF/Excel no pasa por aquí.
+        private static Color HeaderBaseBackColor => SoproTheme.Colors.HeaderBg;
+        private static Color HeaderBaseForeColor => SoproTheme.Colors.Ink;
+
+        // Hairlines del encabezado en pantalla (borde derecho/inferior de cada
+        // celda de encabezado): parte del chrome de rejilla, se resuelven
+        // contra la paleta activa en cada pintado (issue #221).
+        private static Color HeaderBorderColor => SoproTheme.Colors.GridLine;
 
         public void ConfigureGrid(DataGridView dgv)
         {

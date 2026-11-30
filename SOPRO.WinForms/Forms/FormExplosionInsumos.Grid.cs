@@ -117,6 +117,11 @@ namespace SOPRO.WinForms.Forms
             dgvExplosion.CellPainting -= DgvExplosion_CellPainting;
             dgvExplosion.CellPainting += DgvExplosion_CellPainting;
             dgvExplosion.ResumeLayout();
+
+            // Chrome del tema al final: pisa los valores fijos de arriba y el
+            // gris que DgvCeldaHelper dejó en los encabezados de fila, sin
+            // tocar columnas, estilos por celda ni overlays (issue #221).
+            AplicarTemaGrid();
         }
 
 
