@@ -56,6 +56,8 @@ namespace SOPRO.WinForms.Forms
         public FormFSR(SOPROContext context, Proyecto proyecto)
         {
             InitializeComponent();
+            // Tema antes de hospedar el chrome: el host captura Form.BackColor.
+            AplicarTema();
             AplicarSuperficiesRedondeadas();
             _context  = context  ?? throw new ArgumentNullException(nameof(context));
             _proyecto = proyecto ?? throw new ArgumentNullException(nameof(proyecto));

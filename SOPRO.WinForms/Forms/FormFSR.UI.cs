@@ -57,10 +57,12 @@ namespace SOPRO.WinForms.Forms
             // Resultado grande en panel bottom
             lblResultadoFSR.Text = $"{FSR_FSR:N5}";
 
-            // Color advertencia si días no laborados > días calendario
+            // Color advertencia si días no laborados > días calendario.
+            // La rama de advertencia conserva el Color.Red exacto; la rama
+            // normal se resuelve contra la paleta activa (issue #217).
             lblDNLAVal.ForeColor = FSR_DNLA >= nudDiasCalendario.Value
                 ? System.Drawing.Color.Red
-                : System.Drawing.Color.FromArgb(33, 33, 33);
+                : SoproTheme.Colors.Ink;
         }
     }
 }
