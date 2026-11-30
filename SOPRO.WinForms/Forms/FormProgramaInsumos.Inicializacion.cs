@@ -76,6 +76,11 @@ namespace SOPRO.WinForms.Forms
             dgvProgramaInsumos.SelectionChanged += dgvProgramaInsumos_SelectionChanged;
             dgvProgramaInsumos.VisibleChanged += (_, __) => SolicitarActualizacionVisualInsumos();
             ControlRenderHelper.HabilitarDobleBuffer(dgvProgramaInsumos);
+            // Tema (#225) al final de la configuración: después de
+            // AplicarEstiloSOPRO y DgvCeldaHelper (que fijan tonos duros) y
+            // antes de la primera ConstruirGrid, porque colDummy copia los
+            // estilos a nivel de rejilla al crearse.
+            AplicarTemaGrid();
         }
 
         private void ConfigurarGantt()

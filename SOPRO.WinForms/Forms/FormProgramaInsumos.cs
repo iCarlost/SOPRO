@@ -53,8 +53,14 @@ namespace SOPRO.WinForms.Forms
             _context = context;
             _proyecto = proyecto;
             InitializeComponent();
+            // Tema (#225): el fondo del aire flotante ANTES de hospedar,
+            // porque el ChromeFlotanteHost captura el BackColor al construirse.
+            AplicarTemaFondo();
             AplicarSuperficiesRedondeadas();
             ConfigurarFormulario();
+            // Chrome header/toolbar/status tras enganchar el helper del título
+            // editable (lblTitulo y su botón son del helper, no del tema).
+            AplicarTema();
             ConfigurarGrid();
             InicializarFormatoProgramaInsumos();
             ConfigurarGantt();
