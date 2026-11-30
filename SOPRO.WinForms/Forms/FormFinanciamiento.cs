@@ -53,11 +53,18 @@ namespace SOPRO.WinForms.Forms
             FormatoHelper.EstablecerProyecto(_proyecto);
             _cargando = true;
             InitializeComponent();
+            // El host flotante captura el Form.BackColor como aire de la
+            // tarjeta: fijarlo ANTES de hospedar (issue #219).
+            BackColor = SoproTheme.Colors.CenterBg;
             AplicarSuperficiesRedondeadas();
             ConfigurarComboModeloFinanciamiento();
             new EditableReportTitleHelper(_context, panelTop, lblTitulo, () => _proyecto.Id, ReportTitleModuleKeys.Financiamiento).Attach();
             ConfigurarGrid();
             EnsureReferenceLabels();
+            // Tema DESPUÉS de ConfigurarGrid y EnsureReferenceLabels: el
+            // estilo legacy del grid y los rótulos dinámicos no lo pisan.
+            AplicarTema();
+            AplicarTemaGrid();
             _cargando = false;
         }
 
