@@ -172,8 +172,14 @@ namespace SOPRO.WinForms.Forms
             _productVersion = productVersion;
             FormatoHelper.EstablecerProyecto(_proyecto);
             InitializeComponent();
+            // Tema (#227): el fondo del aire flotante ANTES de hospedar,
+            // porque el ChromeFlotanteHost captura el BackColor al construirse.
+            AplicarTemaFondo();
             AplicarSuperficiesRedondeadas();
             ConfigurarFormulario();
+            // Chrome header/toolbar/estado tras enganchar el helper del título
+            // editable (lblTitulo y su botón son del helper, no del tema).
+            AplicarTema();
             ConfigurarGrids();
             InicializarFormatoProgramaObra();
             _columnasConfig = ColumnasProgramaObraHelper.ObtenerColumnas(_context, _proyecto.Id);
@@ -322,6 +328,11 @@ namespace SOPRO.WinForms.Forms
             dgvActividades.ColumnWidthChanged += dgvActividades_ColumnWidthChanged;
             dgvActividades.CellDoubleClick += dgvActividades_CellDoubleClick;
             dgvActividades.KeyDown += dgvActividades_KeyDown;
+            // Chrome de rejilla (#227) de los cuatro grids del Designer, después
+            // de sus AplicarEstiloSOPRO + DgvCeldaHelper. La Curva S se viste
+            // dentro de ConfigurarGridCurvaS: ese grid se reconstruye en cada
+            // llamada y su chrome se reaplica al final de la costura.
+            AplicarTemaGridsDetalle();
             ConfigurarGridCurvaS();
         }
 
@@ -507,8 +518,22 @@ namespace SOPRO.WinForms.Forms
             col.HeaderCell.Style.Font = font;
             try { col.DefaultCellStyle.BackColor = ColorTranslator.FromHtml(cfg.ColorFondo ?? "#FFFFFF"); } catch { }
             try { col.DefaultCellStyle.ForeColor = ColorTranslator.FromHtml(cfg.ColorFuente ?? "#000000"); } catch { }
-            try { col.HeaderCell.Style.BackColor = ColorTranslator.FromHtml(cfg.ColorFondo ?? "#FFFFFF"); } catch { }
-            try { col.HeaderCell.Style.ForeColor = ColorTranslator.FromHtml(cfg.ColorFuente ?? "#000000"); } catch { }
+            // Tema (#227) — SOLO el encabezado EN PANTALLA. ColorFondo/ColorFuente
+            // se sembraron históricamente con los centinela #FFFFFF/#000000
+            // ("sin color elegido": los fija el reset del diálogo de columnas);
+            // con un centinela, un valor vacío o no parseable, el encabezado usa
+            // el token del tema activo. Un color persistido distinto de los
+            // centinela prevalece siempre. El cuerpo (DefaultCellStyle, arriba),
+            // la fuente del encabezado y el resto de campos del usuario NO
+            // cambian; el fallback vive aquí para que reaparezca tras cada
+            // llamada a AplicarConfiguracionColumnas (recarga, edición y
+            // reconstrucción de columnas).
+            try
+            {
+                col.HeaderCell.Style.BackColor = ColorFondoEncabezadoTema(cfg.ColorFondo);
+                col.HeaderCell.Style.ForeColor = ColorFuenteEncabezadoTema(cfg.ColorFuente);
+            }
+            catch { }
             col.DefaultCellStyle.Alignment = FormatoHelper.ConvertirAlineacionDgv(cfg.Alineacion, cfg.AlineacionVertical);
             col.DefaultCellStyle.WrapMode = cfg.WrapTexto ? DataGridViewTriState.True : DataGridViewTriState.False;
         }
