@@ -648,6 +648,9 @@ namespace SOPRO.WinForms.Forms
             FormatoHelper.ConfiguracionCambiada += OnConfiguracionCambiada;
 
             InitializeComponent();
+            // Tema (#223): el fondo del aire flotante ANTES de hospedar, porque
+            // el ChromeFlotanteHost captura el BackColor al construirse.
+            AplicarTemaFondo();
             AplicarChromeFlotante();
             InicializarBotonReajustarCosto();
             LoadWorkspacePanelState();
@@ -670,6 +673,12 @@ namespace SOPRO.WinForms.Forms
             // encabezado de fila / menú contextual / Ctrl+Supr.
             dgvPresupuesto.SelectionMode = DataGridViewSelectionMode.CellSelect;
             Helpers.DgvCeldaHelper.Aplicar(dgvPresupuesto);
+
+            // Tema (#223) tras el estilo del grid y DgvCeldaHelper: cubre el
+            // botón dinámico de reajuste y fija el chrome del grid a nivel de
+            // rejilla para que sobreviva a la recreación de columnas de la carga.
+            AplicarTema();
+            AplicarTemaGrids();
 
             // Agregar columna ID oculta
             dgvPresupuesto.Columns.Add(new DataGridViewTextBoxColumn

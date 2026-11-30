@@ -600,8 +600,10 @@ namespace SOPRO.WinForms.Forms
         private void ActualizarEstadoWorkspace(bool mostrandoSelector)
         {
             lblWorkspaceTitulo.Text = mostrandoSelector ? "Área de trabajo: Selector APU" : "Área de trabajo: Matriz";
-            btnWorkspaceMatriz.BackColor = mostrandoSelector ? Color.Transparent : Color.FromArgb(221, 235, 247);
-            btnWorkspaceSelector.BackColor = mostrandoSelector ? Color.FromArgb(221, 235, 247) : Color.Transparent;
+            // Píldora activa con token del tema (#223): activo = relleno de
+            // selección del preset, inactivo = transparente sobre la banda.
+            btnWorkspaceMatriz.BackColor = mostrandoSelector ? Color.Transparent : RellenoPildoraActiva;
+            btnWorkspaceSelector.BackColor = mostrandoSelector ? RellenoPildoraActiva : Color.Transparent;
             btnWorkspaceMatriz.Font = new Font(btnWorkspaceMatriz.Font, mostrandoSelector ? FontStyle.Regular : FontStyle.Bold);
             btnWorkspaceSelector.Font = new Font(btnWorkspaceSelector.Font, mostrandoSelector ? FontStyle.Bold : FontStyle.Regular);
             btnWorkspaceSelector.Enabled = dgvPresupuesto.CurrentRow != null && ((ObtenerCeldaPorNombreInterno(dgvPresupuesto.CurrentRow.Index, "Tipo")?.Value?.ToString()) == "Concepto");
