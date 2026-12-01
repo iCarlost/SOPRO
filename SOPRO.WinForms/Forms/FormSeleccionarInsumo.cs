@@ -107,6 +107,7 @@ namespace SOPRO.WinForms.Forms
             dgvInsumos.KeyPress += dgvInsumos_KeyPress;
             dgvInsumos.CellDoubleClick += dgvInsumos_CellDoubleClick;
             CargarInsumosActuales();
+            AplicarTema();
         }
 
 
