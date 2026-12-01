@@ -100,6 +100,7 @@ namespace SOPRO.WinForms.Forms
             this.Shown += (s, e) => splitMain.SplitterDistance = splitMain.Width - 300;
             CargarFuentes();
             CargarColumnas();
+            AplicarTema();
         }
 
         private void CargarFuentes()
