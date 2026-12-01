@@ -30,6 +30,7 @@ namespace SOPRO.WinForms.Forms
             _svc     = new ReporteService(ctx);
             InitializeComponent();
             CargarPlantilla();
+            AplicarTema();
 
             // El diseñador PDF es el primer tab, pero se inicializa hasta que
             // el formulario ya está mostrado para que UcDisenador calcule su
@@ -93,17 +94,9 @@ namespace SOPRO.WinForms.Forms
             if (tipo == "Imagen")
                 lblRutaImagen.Text = contenido;
 
-            // Resaltar botón activo
-            foreach (var btn in new[] { btnEncIzq, btnEncCen, btnEncDer, btnPieIzq, btnPieCen, btnPieDer })
-                btn.BackColor = SystemColors.Control;
-
-            var btnActivo = zona switch
-            {
-                "EncIzq" => btnEncIzq, "EncCen" => btnEncCen, "EncDer" => btnEncDer,
-                "PieIzq" => btnPieIzq, "PieCen" => btnPieCen, "PieDer" => btnPieDer,
-                _ => btnEncCen
-            };
-            btnActivo.BackColor = Color.FromArgb(187, 222, 251);
+            // Resaltar botón activo (colores por estado del tema; ver
+            // PintarBotonesZona). Se pinta contra _zonaActual ya asignada.
+            PintarBotonesZona();
 
             _cargando = false;
         }

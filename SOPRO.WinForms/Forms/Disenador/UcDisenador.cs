@@ -18,6 +18,7 @@ using SOPRO.Core.Entities;
 using SOPRO.Data.Context;
 using SOPRO.WinForms.Forms.Disenador;
 using SOPRO.WinForms.Services;
+using static SOPRO.WinForms.Helpers.SoproTheme;
 
 namespace SOPRO.WinForms.Forms
 {
@@ -63,8 +64,6 @@ namespace SOPRO.WinForms.Forms
         private static readonly Color C_POS     = Color.FromArgb(110, 110, 135);
         private static readonly Color C_DETALLE = Color.FromArgb(238, 241, 250);
         private static readonly Color C_VISTA   = Color.FromArgb(185, 190, 208);
-        private static readonly Color C_SNAP_ON = Color.FromArgb(0,   140,  60);
-        private static readonly Color C_SNAP_OFF= Color.FromArgb(140, 140, 165);
 
         // ── Constructor ───────────────────────────────────────
         public UcDisenador(SOPROContext ctx, Proyecto proyecto)
@@ -74,6 +73,7 @@ namespace SOPRO.WinForms.Forms
             InitializeComponent();
             AplicarEstilos();
             InyectarDependencias();
+            AplicarTema();
         }
 
         // ── Carga inicial (llamar al activar el tab) ──────────
@@ -399,7 +399,12 @@ namespace SOPRO.WinForms.Forms
         private void TsBtnSnap_Click(object s, EventArgs e)
         {
             _cmd.SnapActivo     = tsBtnSnap.Checked;
-            tsBtnSnap.ForeColor = _cmd.SnapActivo ? C_SNAP_ON : C_SNAP_OFF;
+            // Señal de estado con tokens del chrome oscuro del diseñador:
+            // activo con el tinte claro de ítem activo, apagado con el
+            // subtítulo apagado — ambos ≥4.5:1 sobre HeaderDark en los tres
+            // presets (los constantes verdes/grises históricos no lo
+            // garantizaban). El glifo ▣/▢ y Checked siguen al estado real.
+            tsBtnSnap.ForeColor = _cmd.SnapActivo ? Colors.SidebarActive : Colors.SubtitleText;
             tsBtnSnap.Text      = _cmd.SnapActivo ? "Snap \u25a3" : "Snap \u25a2";
         }
 
