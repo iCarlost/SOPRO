@@ -56,6 +56,7 @@ namespace SOPRO.WinForms.Forms
             };
             CargarFuentes();
             CargarColumnas();
+            AplicarTema();
         }
 
         private void CargarFuentes()
