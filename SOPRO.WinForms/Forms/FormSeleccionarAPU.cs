@@ -140,6 +140,10 @@ namespace SOPRO.WinForms.Forms
             CargarMatricesProyectoActual();
             ApplyInitialFilter();
             SyncActionCommandStates();
+            // Tema (#243): al final del constructor (estilo corporativo y carga ya
+            // aplicados). En modo embebido el host lo reaplica tras
+            // ConfigureForEmbeddedHost; es idempotente.
+            AplicarTema();
         }
 
         // ════════════════════════════════════════════════════════════════════
@@ -247,7 +251,10 @@ namespace SOPRO.WinForms.Forms
                 e.RowIndex == dgv.CurrentCell.RowIndex &&
                 e.ColumnIndex == dgv.CurrentCell.ColumnIndex)
             {
-                using var pen = new Pen(Color.FromArgb(0, 120, 215), 2);
+                // Contorno de la celda activa tokenizado (#243): marca del preset
+                // en lugar del azul de selección de Windows. Profundo en los tres
+                // presets (≥3:1 sobre SelBg y las superficies de fila).
+                using var pen = new Pen(SoproTheme.Colors.BrandMd, 2);
                 e.Graphics?.DrawRectangle(pen,
                     e.CellBounds.Left + 1,
                     e.CellBounds.Top + 1,

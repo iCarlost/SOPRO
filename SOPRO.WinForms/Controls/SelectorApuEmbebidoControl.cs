@@ -55,6 +55,8 @@ namespace SOPRO.WinForms.Controls
             // Estado inicial coherente: sin selección la Edición queda bloqueada; solo
             // UpdateActionStates (selección activa) la habilita.
             btnEditar.Enabled = false;
+            // Tema (#243): después del estilo corporativo, re-mapea sólo colores.
+            AplicarTema();
         }
 
         /// <summary>
@@ -124,6 +126,10 @@ namespace SOPRO.WinForms.Controls
             ClearInner();
             _innerForm = new FormSeleccionarAPU(context, proyectoId, cantidadActual, true, matrizIdActual, filtroInicial, workspace);
             _innerForm.ConfigureForWorkspaceContentHost();
+            // Tema (#243): DESPUÉS de la composición del layout embebido (que
+            // declara superficies propias) para que el tema quede por encima.
+            // Idempotente: el constructor ya lo aplicó para el modo diálogo.
+            _innerForm.AplicarTema();
             _innerForm.EmbeddedAccepted += (_, __) => Accepted?.Invoke(this, EventArgs.Empty);
             _innerForm.EmbeddedCancelled += (_, __) => Cancelled?.Invoke(this, EventArgs.Empty);
             _innerForm.EmbeddedRequestNewMatrix += (_, __) => RequestNewMatrix?.Invoke(this, EventArgs.Empty);
