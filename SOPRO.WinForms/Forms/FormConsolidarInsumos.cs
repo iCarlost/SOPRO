@@ -7,15 +7,19 @@ using SOPRO.Application.Services;
 
 namespace SOPRO.WinForms.Forms
 {
-    public sealed class FormConsolidarInsumos : Form
+    public sealed partial class FormConsolidarInsumos : Form
     {
         private readonly List<ConsolidacionInsumoItem> _items;
         private readonly Func<int, ConsolidacionImpactoPreview> _previewFactory;
+        private readonly Label _lblTitulo;
         private readonly Label _lblResumen;
+        private readonly Label _lblLista;
+        private readonly Label _lblBase;
         private readonly ListBox _lstSeleccionados;
         private readonly ComboBox _cboBase;
         private readonly Label _lblImpacto;
         private readonly Button _btnAceptar;
+        private readonly Button _btnCancelar;
 
         public int InsumoBaseId => (_cboBase.SelectedItem as ConsolidacionInsumoItem)?.Id ?? 0;
 
@@ -34,14 +38,14 @@ namespace SOPRO.WinForms.Forms
             Font = new Font("Segoe UI", 9F);
             BackColor = Color.White;
 
-            var lblTitulo = new Label
+            var titulo = _lblTitulo = new Label
             {
                 AutoSize = true,
                 Font = new Font("Segoe UI", 11F, FontStyle.Bold),
                 Text = $"Consolidar {tipoNombre}",
                 Location = new Point(18, 16)
             };
-            Controls.Add(lblTitulo);
+            Controls.Add(titulo);
 
             _lblResumen = new Label
             {
@@ -52,14 +56,14 @@ namespace SOPRO.WinForms.Forms
             };
             Controls.Add(_lblResumen);
 
-            var lblLista = new Label
+            var lista = _lblLista = new Label
             {
                 AutoSize = true,
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold),
                 Text = "Elementos seleccionados",
                 Location = new Point(18, 83)
             };
-            Controls.Add(lblLista);
+            Controls.Add(lista);
 
             _lstSeleccionados = new ListBox
             {
@@ -72,14 +76,14 @@ namespace SOPRO.WinForms.Forms
             _lstSeleccionados.DataSource = _items;
             Controls.Add(_lstSeleccionados);
 
-            var lblBase = new Label
+            _lblBase = new Label
             {
                 AutoSize = true,
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold),
                 Text = "Elemento que gobernará la consolidación",
                 Location = new Point(18, 317)
             };
-            Controls.Add(lblBase);
+            Controls.Add(_lblBase);
 
             _cboBase = new ComboBox
             {
@@ -121,21 +125,25 @@ namespace SOPRO.WinForms.Forms
             };
             Controls.Add(_btnAceptar);
 
-            var btnCancelar = new Button
+            var cancelar = _btnCancelar = new Button
             {
                 Text = "Cancelar",
                 DialogResult = DialogResult.Cancel,
                 Location = new Point(642, 438),
                 Size = new Size(92, 28)
             };
-            Controls.Add(btnCancelar);
+            Controls.Add(cancelar);
 
             AcceptButton = _btnAceptar;
-            CancelButton = btnCancelar;
+            CancelButton = cancelar;
 
             ActualizarResumen();
             if (_cboBase.Items.Count > 0)
                 _cboBase.SelectedIndex = 0;
+
+            // Tema SOPRO (#247): sólo colores, después del primer preview para
+            // no pisar el estado inicial (resumen + selección del combo).
+            AplicarTema();
         }
 
         private void ActualizarResumen()
