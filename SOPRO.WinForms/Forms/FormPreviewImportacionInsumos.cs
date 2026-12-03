@@ -5,9 +5,13 @@ using System.Windows.Forms;
 
 namespace SOPRO.WinForms.Forms
 {
-    public sealed class FormPreviewImportacionInsumos : Form
+    public sealed partial class FormPreviewImportacionInsumos : Form
     {
         private readonly ExternalInsumoImportPreview _preview;
+        private readonly Label _lblResumen;
+        private readonly Button _btnCancelar;
+        private readonly Button _btnMantener;
+        private readonly Button _btnReemplazar;
         public ExternalMatrixImportConflictPolicy? SelectedPolicy { get; private set; }
 
         public FormPreviewImportacionInsumos(ExternalInsumoImportPreview preview)
@@ -17,7 +21,6 @@ namespace SOPRO.WinForms.Forms
             StartPosition = FormStartPosition.CenterParent;
             Size = new Size(900, 560);
             MinimumSize = new Size(760, 460);
-            BackColor = Color.White;
 
             var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3, Padding = new Padding(12) };
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -25,8 +28,8 @@ namespace SOPRO.WinForms.Forms
             root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             Controls.Add(root);
 
-            var lbl = new Label { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(4), Font = new Font("Segoe UI", 9F), Text = BuildSummary() };
-            root.Controls.Add(lbl, 0, 0);
+            _lblResumen = new Label { Dock = DockStyle.Fill, AutoSize = true, Padding = new Padding(4), Font = new Font("Segoe UI", 9F), Text = BuildSummary() };
+            root.Controls.Add(_lblResumen, 0, 0);
 
             var split = new SplitContainer { Dock = DockStyle.Fill, Orientation = Orientation.Vertical };
             root.Controls.Add(split, 0, 1);
@@ -47,17 +50,17 @@ namespace SOPRO.WinForms.Forms
             var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft, AutoSize = true, Padding = new Padding(0, 8, 0, 0) };
             root.Controls.Add(buttons, 0, 2);
 
-            var btnCancelar = new Button { Text = "Cancelar", AutoSize = true, DialogResult = DialogResult.Cancel };
-            btnCancelar.Click += (_, __) => { SelectedPolicy = null; Close(); };
-            buttons.Controls.Add(btnCancelar);
+            _btnCancelar = new Button { Text = "Cancelar", AutoSize = true, DialogResult = DialogResult.Cancel };
+            _btnCancelar.Click += (_, __) => { SelectedPolicy = null; Close(); };
+            buttons.Controls.Add(_btnCancelar);
 
-            var btnMantener = new Button { Text = _preview.TotalConflicts == 0 ? "Importar" : "Mantener ambas (TEMP)", AutoSize = true, BackColor = Color.FromArgb(33, 150, 243), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            btnMantener.Click += (_, __) => { SelectedPolicy = ExternalMatrixImportConflictPolicy.KeepBothWithTempKey; DialogResult = DialogResult.OK; Close(); };
-            buttons.Controls.Add(btnMantener);
+            _btnMantener = new Button { Text = _preview.TotalConflicts == 0 ? "Importar" : "Mantener ambas (TEMP)", AutoSize = true };
+            _btnMantener.Click += (_, __) => { SelectedPolicy = ExternalMatrixImportConflictPolicy.KeepBothWithTempKey; DialogResult = DialogResult.OK; Close(); };
+            buttons.Controls.Add(_btnMantener);
 
-            var btnReemplazar = new Button { Text = "Reemplazar existentes", Visible = _preview.TotalConflicts > 0, AutoSize = true, BackColor = Color.FromArgb(255, 152, 0), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
-            btnReemplazar.Click += (_, __) => { SelectedPolicy = ExternalMatrixImportConflictPolicy.ReplaceExisting; DialogResult = DialogResult.OK; Close(); };
-            buttons.Controls.Add(btnReemplazar);
+            _btnReemplazar = new Button { Text = "Reemplazar existentes", Visible = _preview.TotalConflicts > 0, AutoSize = true };
+            _btnReemplazar.Click += (_, __) => { SelectedPolicy = ExternalMatrixImportConflictPolicy.ReplaceExisting; DialogResult = DialogResult.OK; Close(); };
+            buttons.Controls.Add(_btnReemplazar);
 
             Load += (_, __) =>
             {
@@ -66,6 +69,8 @@ namespace SOPRO.WinForms.Forms
                 var maxDistance = Math.Max(split.Panel1MinSize, split.Width - split.Panel2MinSize - split.SplitterWidth);
                 split.SplitterDistance = Math.Min(560, maxDistance);
             };
+
+            AplicarTema();
         }
 
         private string BuildSummary()
