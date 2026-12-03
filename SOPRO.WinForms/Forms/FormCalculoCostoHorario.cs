@@ -171,6 +171,7 @@ namespace SOPRO.WinForms.Forms
             dialog.Controls.Add(footer);
             dialog.CancelButton = cancel;
             dialog.AcceptButton = ok;
+            AplicarTemaSelectorVinculo(dialog, list, empty, footer, cancel, ok);
             if (dialog.ShowDialog(this) == DialogResult.OK && list.SelectedItem is VinculoOpcion<T> selected)
                 apply(selected.Value);
         }
