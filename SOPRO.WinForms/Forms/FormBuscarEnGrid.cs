@@ -15,6 +15,7 @@ namespace SOPRO.WinForms.Forms
         {
             _grid = grid ?? throw new ArgumentNullException(nameof(grid));
             InitializeComponent();
+            AplicarTema();
         }
 
         protected override void OnShown(EventArgs e)
