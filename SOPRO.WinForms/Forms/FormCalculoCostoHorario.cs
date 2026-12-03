@@ -49,6 +49,7 @@ namespace SOPRO.WinForms.Forms
             CargarDatos();
             SuscribirEventos();
             ConfigurarVinculos();
+            AplicarTema();
         }
 
         private void ConfigurarVinculos()
