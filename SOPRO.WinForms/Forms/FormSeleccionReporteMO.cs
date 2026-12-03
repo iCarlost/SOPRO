@@ -11,6 +11,7 @@ namespace SOPRO.WinForms.Forms
         public FormSeleccionReporteMO()
         {
             InitializeComponent();
+            AplicarTema();
         }
 
         private void panelOpcion1_Click(object sender, System.EventArgs e)
@@ -25,16 +26,12 @@ namespace SOPRO.WinForms.Forms
 
         private void rbCatalogo_CheckedChanged(object sender, System.EventArgs e)
         {
-            panelOpcion1.BackColor = rbCatalogo.Checked
-                ? Color.FromArgb(232, 234, 246)
-                : Color.FromArgb(245, 245, 255);
+            TemarEstadoOpcion(panelOpcion1, rbCatalogo, rbCatalogo.Checked);
         }
 
         private void rbTabulador_CheckedChanged(object sender, System.EventArgs e)
         {
-            panelOpcion2.BackColor = rbTabulador.Checked
-                ? Color.FromArgb(232, 234, 246)
-                : Color.FromArgb(245, 245, 255);
+            TemarEstadoOpcion(panelOpcion2, rbTabulador, rbTabulador.Checked);
         }
 
         private void btnGenerar_Click(object sender, System.EventArgs e)
