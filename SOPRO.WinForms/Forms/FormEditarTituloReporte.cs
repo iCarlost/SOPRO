@@ -3,7 +3,7 @@ using System.Drawing.Text;
 
 namespace SOPRO.WinForms.Forms
 {
-    public class FormEditarTituloReporte : Form
+    public partial class FormEditarTituloReporte : Form
     {
         private readonly TextBox txtTitulo = new();
         private readonly ComboBox cboFuente = new();
@@ -77,6 +77,7 @@ namespace SOPRO.WinForms.Forms
             btnColor.Click += BtnColor_Click;
 
             RefreshPreview();
+            AplicarTema();
         }
 
         private void BtnColor_Click(object? sender, EventArgs e)
