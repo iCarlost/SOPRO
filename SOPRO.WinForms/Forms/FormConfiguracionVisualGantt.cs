@@ -3,8 +3,11 @@ using SOPRO.WinForms.Models;
 
 namespace SOPRO.WinForms.Forms
 {
-    internal sealed class FormConfiguracionVisualGantt : Form
+    internal sealed partial class FormConfiguracionVisualGantt : Form
     {
+        private readonly TableLayoutPanel _layout;
+        private readonly FlowLayoutPanel _panelBotones;
+        private readonly Label _lblFuenteCaption;
         private readonly Label _lblFuenteValor;
         private readonly Button _btnFuente;
         private readonly Button _btnTexto;
@@ -47,6 +50,7 @@ namespace SOPRO.WinForms.Forms
             for (int i = 0; i < 7; i++)
                 layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 38f));
             layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
+            _layout = layout;
             Controls.Add(layout);
 
             _lblFuenteValor = new Label
@@ -63,7 +67,8 @@ namespace SOPRO.WinForms.Forms
             _btnBarraCritica = CrearBoton("Color barra crítica...", (_, __) => SeleccionarColor(c => _settings.CriticalBarColor = c, _settings.CriticalBarColor));
             _btnBarraResumen = CrearBoton("Color barra resumen...", (_, __) => SeleccionarColor(c => _settings.SummaryBarColor = c, _settings.SummaryBarColor));
 
-            layout.Controls.Add(CrearLabel("Fuente importes:"), 0, 0);
+            _lblFuenteCaption = CrearLabel("Fuente importes:");
+            layout.Controls.Add(_lblFuenteCaption, 0, 0);
             layout.Controls.Add(_lblFuenteValor, 1, 0);
             layout.Controls.Add(_btnFuente, 0, 1);
             layout.SetColumnSpan(_btnFuente, 2);
@@ -96,6 +101,7 @@ namespace SOPRO.WinForms.Forms
                 Padding = new Padding(12, 0, 12, 12),
                 Height = 46
             };
+            _panelBotones = panelBotones;
             Controls.Add(panelBotones);
 
             _btnAceptar = CrearBotonSimple("Aceptar", (_, __) => { DialogResult = DialogResult.OK; Close(); });
@@ -108,6 +114,7 @@ namespace SOPRO.WinForms.Forms
             AcceptButton = _btnAceptar;
             CancelButton = _btnCancelar;
             ActualizarVista();
+            AplicarTema();
         }
 
         private static Label CrearLabel(string text)
