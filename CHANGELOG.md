@@ -6,6 +6,13 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es/1.1.0/).
 
 ## [No publicado]
 
+## [1.24.0] - 2026-12-03
+
+### Cambiado
+- Se extiende la tematización visual con tres paletas seleccionables (Azul claro, Grafito y Verde claro) por los módulos de presupuesto, catálogos, programación, reportes, importación y diálogos de trabajo.
+- Se unifican superficies, jerarquía tipográfica, contraste y estados interactivos en controles compartidos y ventanas de búsqueda, selección, cálculo y edición.
+- Grafito adopta una paleta clara neutra, manteniendo diferenciadas las tres opciones visuales.
+
 ## [1.23.2] - 2026-11-27
 
 ### Corregido
