@@ -24,6 +24,7 @@ namespace SOPRO.WinForms.Forms
         {
             InitializeComponent();
             ConfigurarFormulario();
+            AplicarTema();
         }
 
         private void ConfigurarFormulario()
