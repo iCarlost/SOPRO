@@ -11,6 +11,8 @@ namespace SOPRO.WinForms.Forms
         {
             InitializeComponent();
 
+            AplicarTema();
+
             lblNombre.Text = nombreInsumo;
 
             txt1RMedio.Text = cantidadActual.ToString("0.######");
