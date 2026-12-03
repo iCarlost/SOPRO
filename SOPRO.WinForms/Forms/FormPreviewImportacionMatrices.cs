@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 namespace SOPRO.WinForms.Forms
 {
-    public sealed class FormPreviewImportacionMatrices : Form
+    public sealed partial class FormPreviewImportacionMatrices : Form
     {
         private readonly ExternalMatrixImportPreview _preview;
         private readonly Label _lblResumen;
@@ -30,7 +30,6 @@ namespace SOPRO.WinForms.Forms
             AutoScaleMode = AutoScaleMode.Font;
             MinimumSize = new Size(900, 560);
             ClientSize = new Size(980, 650);
-            BackColor = Color.White;
 
             var root = new TableLayoutPanel
             {
@@ -117,11 +116,11 @@ namespace SOPRO.WinForms.Forms
             _btnCancelar.Click += (_, __) => { SelectedPolicy = null; Close(); };
             buttonPanel.Controls.Add(_btnCancelar);
 
-            _btnMantener = new Button { Text = _preview.TotalConflicts == 0 ? "Importar" : "Mantener ambas (TEMP)", AutoSize = true, BackColor = Color.FromArgb(33, 150, 243), ForeColor = Color.White, FlatStyle = FlatStyle.Flat };
+            _btnMantener = new Button { Text = _preview.TotalConflicts == 0 ? "Importar" : "Mantener ambas (TEMP)", AutoSize = true };
             _btnMantener.Click += (_, __) => { SelectedPolicy = ExternalMatrixImportConflictPolicy.KeepBothWithTempKey; DialogResult = DialogResult.OK; Close(); };
             buttonPanel.Controls.Add(_btnMantener);
 
-            _btnReemplazar = new Button { Text = "Reemplazar existentes", AutoSize = true, BackColor = Color.FromArgb(255, 152, 0), ForeColor = Color.White, FlatStyle = FlatStyle.Flat, Visible = _preview.TotalConflicts > 0 };
+            _btnReemplazar = new Button { Text = "Reemplazar existentes", AutoSize = true, Visible = _preview.TotalConflicts > 0 };
             _btnReemplazar.Click += (_, __) => { SelectedPolicy = ExternalMatrixImportConflictPolicy.ReplaceExisting; DialogResult = DialogResult.OK; Close(); };
             buttonPanel.Controls.Add(_btnReemplazar);
 
@@ -136,6 +135,8 @@ namespace SOPRO.WinForms.Forms
                 _rightLayout.PerformLayout();
                 Invalidate(true);
             }));
+
+            AplicarTema();
         }
 
         private string BuildSummary()
