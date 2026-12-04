@@ -58,6 +58,7 @@ namespace SOPRO.WinForms.Forms
 
             _lblApuPreviewTitulo = new Label
             {
+                Name = "lblApuPreviewTitulo",
                 AutoSize = false,
                 Font = new Font("Segoe UI", 9.75F, FontStyle.Bold),
                 Dock = DockStyle.Top,
@@ -67,6 +68,7 @@ namespace SOPRO.WinForms.Forms
 
             _lblApuPreviewProyecto = new Label
             {
+                Name = "lblApuPreviewProyecto",
                 AutoSize = false,
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Regular),
                 ForeColor = Color.FromArgb(70, 70, 70),
@@ -77,6 +79,7 @@ namespace SOPRO.WinForms.Forms
 
             _lblApuPreviewMeta = new Label
             {
+                Name = "lblApuPreviewMeta",
                 AutoSize = false,
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Regular),
                 Dock = DockStyle.Top,
@@ -86,6 +89,7 @@ namespace SOPRO.WinForms.Forms
 
             _lblApuPreviewCosto = new Label
             {
+                Name = "lblApuPreviewCosto",
                 AutoSize = false,
                 Font = new Font("Segoe UI", 9F, FontStyle.Bold),
                 ForeColor = Color.FromArgb(31, 78, 121),
@@ -96,6 +100,7 @@ namespace SOPRO.WinForms.Forms
 
             _txtApuPreviewComponentes = new TextBox
             {
+                Name = "txtApuPreviewComponentes",
                 Multiline = true,
                 ReadOnly = true,
                 ScrollBars = ScrollBars.Vertical,
@@ -108,6 +113,7 @@ namespace SOPRO.WinForms.Forms
 
             var lblComponentes = new Label
             {
+                Name = "lblApuPreviewComponentes",
                 Text = "Componentes:",
                 AutoSize = false,
                 Font = new Font("Segoe UI", 8.5F, FontStyle.Bold),
@@ -125,6 +131,146 @@ namespace SOPRO.WinForms.Forms
 
             Controls.Add(_pnlApuPreview);
             _pnlApuPreview.BringToFront();
+        }
+
+        /// <summary>
+        /// Tema del autocompletado y del preview de APU (issue #273): viste la
+        /// lista desplegable y la tarjeta de vista previa con los tokens de la
+        /// paleta activa del proceso, coherente con los tres presets. Solo
+        /// pintura: NO toca la lógica de selección, posicionamiento, teclado ni
+        /// el formato de los items (<c>LstApuAutocomplete_Format</c>).
+        ///
+        /// La lista pasa a owner-draw para que la fila resaltada use el mismo
+        /// registro de selección del grid (<c>SelBg</c>/<c>OnSelection</c>)
+        /// en lugar del <c>Highlight</c> del sistema. El texto pintado sale de
+        /// <c>GetItemText</c>, el mismo resolutor que usaba la lista nativa
+        /// (con <c>DisplayMember</c>, sin activar <c>FormattingEnabled</c>), de
+        /// modo que lo que se ve es idéntico; el evento <c>Format</c> y su
+        /// composición quedan intactos. Idempotente y reaplicable: las
+        /// suscripciones son estables (-= antes de +=).
+        /// </summary>
+        internal void TemarAutocompleteApu()
+        {
+            if (_lstApuAutocomplete != null)
+            {
+                var lista = _lstApuAutocomplete;
+                lista.BackColor = SoproTheme.Colors.Surface;
+                lista.ForeColor = SoproTheme.Colors.Ink2;
+                lista.DrawMode = DrawMode.OwnerDrawFixed;
+                lista.ItemHeight = SoproDialogTheme.CalcularAltoItemLista(lista);
+
+                lista.FontChanged -= ListaApuAutocomplete_RecalcularItemHeight;
+                lista.FontChanged += ListaApuAutocomplete_RecalcularItemHeight;
+                lista.DpiChangedAfterParent -= ListaApuAutocomplete_RecalcularItemHeight;
+                lista.DpiChangedAfterParent += ListaApuAutocomplete_RecalcularItemHeight;
+                lista.DrawItem -= ListaApuAutocomplete_DrawItem;
+                lista.DrawItem += ListaApuAutocomplete_DrawItem;
+            }
+
+            if (_pnlApuPreview == null)
+                return;
+
+            // Tarjeta de preview: superficie del tema con hairline de borde.
+            // El crema duro histórico (#FFFAE1) sale de rotación.
+            _pnlApuPreview.BackColor = SoproTheme.Colors.Surface;
+            _pnlApuPreview.Paint -= PanelPreviewApu_TemaPaint;
+            _pnlApuPreview.Paint += PanelPreviewApu_TemaPaint;
+
+            if (_lblApuPreviewTitulo != null)
+                _lblApuPreviewTitulo.ForeColor = SoproTheme.Colors.Ink;
+            if (_lblApuPreviewProyecto != null)
+                _lblApuPreviewProyecto.ForeColor = SoproTheme.Colors.Muted;
+            if (_lblApuPreviewMeta != null)
+                _lblApuPreviewMeta.ForeColor = SoproTheme.Colors.Ink2;
+            if (_lblApuPreviewCosto != null)
+                _lblApuPreviewCosto.ForeColor = SoproTheme.Colors.BrandMd;
+
+            if (_txtApuPreviewComponentes != null)
+            {
+                _txtApuPreviewComponentes.BackColor = SoproTheme.Colors.Surface;
+                _txtApuPreviewComponentes.ForeColor = SoproTheme.Colors.Ink2;
+            }
+
+            if (_pnlApuPreview.Controls["lblApuPreviewComponentes"] is Label rotulo)
+                rotulo.ForeColor = SoproTheme.Colors.Muted;
+        }
+
+        /// <summary>
+        /// Colores (fondo, texto) de una fila del autocompletado. Función PURA
+        /// para poder testearla por preset: fila resaltada = selección del grid
+        /// (<c>SelBg</c>/<c>OnSelection</c>); fila en reposo = superficie con
+        /// tinta secundaria.
+        /// </summary>
+        internal static (Color Fondo, Color Texto) ResolverColoresItemAutocomplete(bool seleccionado)
+            => seleccionado
+                ? (SoproTheme.Colors.SelBg, SoproTheme.Colors.OnSelection)
+                : (SoproTheme.Colors.Surface, SoproTheme.Colors.Ink2);
+
+        /// <summary>
+        /// Handler estable para recalcular el alto del item owner-draw ante
+        /// cambios de fuente o de DPI: el texto de la fila nunca se recorta.
+        /// </summary>
+        private void ListaApuAutocomplete_RecalcularItemHeight(object? sender, EventArgs e)
+        {
+            if (_lstApuAutocomplete != null)
+                _lstApuAutocomplete.ItemHeight = SoproDialogTheme.CalcularAltoItemLista(_lstApuAutocomplete);
+        }
+
+        /// <summary>
+        /// Handler estable del pintado owner-draw de la lista del
+        /// autocompletado. El contenido sale de <c>GetItemText</c>, el MISMO
+        /// resolutor que usaba la lista nativa en modo data-bound (resuelve
+        /// <c>DisplayMember</c> y no activa <c>FormattingEnabled</c>), así que
+        /// el texto pintado es el que la lista ya mostraba; el evento
+        /// <c>Format</c> queda asociado como estaba.
+        /// </summary>
+        private void ListaApuAutocomplete_DrawItem(object? sender, DrawItemEventArgs e)
+        {
+            if (_lstApuAutocomplete == null || e.Graphics == null) return;
+            if (e.Index < 0 || e.Index >= _lstApuAutocomplete.Items.Count) return;
+
+            bool seleccionado = (e.State & DrawItemState.Selected) == DrawItemState.Selected;
+            (Color fondo, Color texto) = ResolverColoresItemAutocomplete(seleccionado);
+
+            using (var brush = new SolidBrush(fondo))
+                e.Graphics.FillRectangle(brush, e.Bounds);
+
+            string contenido = _lstApuAutocomplete.GetItemText(_lstApuAutocomplete.Items[e.Index]);
+            TextRenderer.DrawText(
+                e.Graphics,
+                contenido,
+                _lstApuAutocomplete.Font,
+                new Rectangle(
+                    e.Bounds.Left + SoproDialogTheme.MargenLateralItemLista,
+                    e.Bounds.Top,
+                    Math.Max(1, e.Bounds.Width - SoproDialogTheme.MargenLateralItemLista - 4),
+                    e.Bounds.Height),
+                texto,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter |
+                TextFormatFlags.NoPrefix | TextFormatFlags.EndEllipsis);
+
+            // Indicador de foco de teclado (navegación con flechas): contorno
+            // de marca clara dentro de la fila resaltada.
+            if ((e.State & DrawItemState.Focus) == DrawItemState.Focus)
+            {
+                using var foco = new Pen(SoproTheme.Colors.BrandLt);
+                e.Graphics.DrawRectangle(
+                    foco, e.Bounds.Left + 1, e.Bounds.Top + 1, e.Bounds.Width - 3, e.Bounds.Height - 3);
+            }
+        }
+
+        /// <summary>
+        /// Handler estable del hairline de borde de la tarjeta de preview.
+        /// </summary>
+        private void PanelPreviewApu_TemaPaint(object? sender, PaintEventArgs e)
+        {
+            if (_pnlApuPreview == null) return;
+
+            var rect = _pnlApuPreview.ClientRectangle;
+            if (rect.Width <= 0 || rect.Height <= 0) return;
+
+            using var pen = new Pen(SoproTheme.Colors.SurfaceBorder);
+            e.Graphics.DrawRectangle(pen, 0, 0, rect.Width - 1, rect.Height - 1);
         }
 
 

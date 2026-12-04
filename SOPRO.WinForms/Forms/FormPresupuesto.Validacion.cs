@@ -5,6 +5,8 @@ using System.Linq;
 using System.Windows.Forms;
 using SOPRO.Application.Services;
 using SOPRO.Core.Entities;
+using SOPRO.WinForms.Controls;
+using SOPRO.WinForms.Helpers;
 
 namespace SOPRO.WinForms.Forms
 {
@@ -45,34 +47,59 @@ namespace SOPRO.WinForms.Forms
                 return;
             }
 
-            using var dialog = new Form
-            {
-                Text = titulo,
-                StartPosition = FormStartPosition.CenterParent,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                MinimizeBox = false,
-                MaximizeBox = false,
-                ShowInTaskbar = false,
-                Width = 760,
-                Height = 300
-            };
+            using var dialog = CrearDialogoInconsistencias(issues, titulo, bloquear, IrAConceptoConInconsistencia);
+            dialog.ShowDialog(this);
+        }
 
-            var lblInfo = new Label
-            {
-                Dock = DockStyle.Top,
-                Height = 42,
-                Text = bloquear
-                    ? "Se detectaron inconsistencias en el presupuesto. Corrija antes de continuar."
-                    : "Se detectaron inconsistencias en el presupuesto.",
-                Padding = new Padding(12, 12, 12, 0)
-            };
+        /// <summary>
+        /// Tamaño cliente del diálogo de inconsistencias (px a 96 DPI). Igual
+        /// al histórico: el cromo ocupa el mismo espacio que ocupaban los
+        /// rótulos y el panel de botones legacy.
+        /// </summary>
+        internal static readonly Size TamanoClienteInconsistencias = new(760, 300);
+
+        /// <summary>
+        /// Construye el diálogo de inconsistencias con el cromo compartido de
+        /// los diálogos SOPRO (issue #274): encabezado oscuro con título y
+        /// mensaje, tarjeta con la lista y pie con la acción primaria de la
+        /// paleta activa. Fábrica interna para poder probar composición,
+        /// tokens y navegación sin ShowDialog bloqueante; producción la
+        /// consume <see cref="MostrarDialogoInconsistencias"/>, que conserva
+        /// la modalidad <c>ShowDialog(this)</c>. Sólo presentación: textos,
+        /// truncado de línea, doble clic, botón, AcceptButton y tamaños
+        /// funcionales quedan exactamente como estaban.
+        /// </summary>
+        internal static Form CrearDialogoInconsistencias(
+            IReadOnlyList<PresupuestoValidationService.ValidationIssue> issues,
+            string titulo,
+            bool bloquear,
+            Action<PresupuestoValidationService.ValidationIssue> irAConcepto)
+        {
+            string mensaje = bloquear
+                ? "Se detectaron inconsistencias en el presupuesto. Corrija antes de continuar."
+                : "Se detectaron inconsistencias en el presupuesto.";
+            string textoBoton = bloquear ? "Corregir" : "Aceptar";
+            const string hint = "Doble clic en una línea para ir al concepto.";
+
+            var dialog = new Form { Text = titulo };
+
+            var btnCerrar = SoproDialogTheme.CrearBotonPrimario(textoBoton);
+            btnCerrar.Name = "btnCerrarInconsistencias";
+            btnCerrar.DialogResult = DialogResult.OK;
+            btnCerrar.AccessibleName = textoBoton;
 
             var listBox = new ListBox
             {
+                Name = "listInconsistencias",
                 Dock = DockStyle.Fill,
                 HorizontalScrollbar = true,
                 IntegralHeight = false,
-                Font = new Font("Segoe UI", 9F)
+                BorderStyle = BorderStyle.None,
+                BackColor = SoproTheme.Colors.Surface,
+                ForeColor = SoproTheme.Colors.Ink,
+                Font = SoproTheme.Fonts.DialogBody,
+                AccessibleName = "Inconsistencias detectadas",
+                AccessibleDescription = hint
             };
 
             foreach (var issue in issues)
@@ -92,40 +119,62 @@ namespace SOPRO.WinForms.Forms
                 if (listBox.SelectedItem is not PresupuestoValidationService.ValidationIssue issue)
                     return;
 
-                IrAConceptoConInconsistencia(issue);
+                irAConcepto(issue);
                 dialog.DialogResult = DialogResult.OK;
                 dialog.Close();
             };
 
             var lblHint = new Label
             {
+                Name = "lblHintInconsistencias",
                 Dock = DockStyle.Bottom,
-                Height = 28,
-                Padding = new Padding(12, 0, 12, 8),
-                Text = "Doble clic en una línea para ir al concepto.",
-                ForeColor = SystemColors.GrayText
-            };
-
-            var panelBotones = new Panel { Dock = DockStyle.Bottom, Height = 46 };
-            var btnCerrar = new Button
-            {
-                Text = bloquear ? "Corregir" : "Aceptar",
-                DialogResult = DialogResult.OK,
-                Width = 100,
                 Height = 30,
-                Left = 640,
-                Top = 8,
-                Anchor = AnchorStyles.Right | AnchorStyles.Top
+                Padding = new Padding(12, 0, 12, 8),
+                BackColor = SoproTheme.Colors.Surface,
+                ForeColor = SoproTheme.Colors.Muted,
+                Font = SoproTheme.Fonts.Subtitle,
+                Text = hint,
+                AccessibleName = hint
             };
-            panelBotones.Controls.Add(btnCerrar);
 
-            dialog.Controls.Add(listBox);
-            dialog.Controls.Add(lblHint);
-            dialog.Controls.Add(panelBotones);
-            dialog.Controls.Add(lblInfo);
+            SoproDialogTheme.AplicarCromoDialogo(dialog, TamanoClienteInconsistencias, centroPantalla: false);
+            dialog.AccessibleDescription = "Diálogo de inconsistencias del presupuesto. " + hint;
+
+            var encabezado = SoproDialogTheme.CrearEncabezado(titulo, mensaje);
+
+            var pie = SoproDialogTheme.CrearPie();
+            pie.Name = "pieInconsistencias";
+            void AlinearAcciones() => SoproDialogTheme.AlinearBotonesPie(pie, btnCerrar);
+            pie.Resize += (_, _) => AlinearAcciones();
+            btnCerrar.SizeChanged += (_, _) => AlinearAcciones();
+            pie.Controls.Add(btnCerrar);
+
+            var tarjeta = SoproDialogTheme.CrearTarjeta();
+            tarjeta.Name = "tarjetaInconsistencias";
+            tarjeta.Controls.Add(listBox);
+            tarjeta.Controls.Add(lblHint);
+
+            var cuerpo = new Panel
+            {
+                Name = "cuerpoInconsistencias",
+                Dock = DockStyle.Fill,
+                BackColor = SoproTheme.Colors.CenterBg,
+                Padding = new Padding(
+                    SoproDialogTheme.MargenHorizontalContenido, 20,
+                    SoproDialogTheme.MargenHorizontalContenido, 20)
+            };
+            cuerpo.Controls.Add(tarjeta);
+
+            dialog.Controls.Add(cuerpo);
+            dialog.Controls.Add(pie);
+            dialog.Controls.Add(encabezado);
+            ChromeFlotanteHost.Hospedar(encabezado, dialog, "encabezadoInconsistenciasHost", dialog.BackColor);
+
+            // Al final: reacomodar los botones al pie los desparenta del Form
+            // y WinForms limpia la asignación (mismo patrón que AplicarCromoEditor).
             dialog.AcceptButton = btnCerrar;
 
-            dialog.ShowDialog(this);
+            return dialog;
         }
 
         private void IrAConceptoConInconsistencia(PresupuestoValidationService.ValidationIssue issue)

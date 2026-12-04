@@ -22,7 +22,9 @@ namespace SOPRO.WinForms.Forms
     /// porcentajes (colores afinados para el header oscuro), el cuerpo del
     /// panel de matrices embebido ni el selector APU embebido
     /// (<c>FormColumnasPersonalizadas</c> y <c>SelectorApuEmbebidoControl</c>
-    /// quedan fuera), ni el formato del usuario por columna.
+    /// quedan fuera), ni el formato del usuario por columna. El autocompletado
+    /// y el preview de APU, excluidos de #223, se tematizan por separado en
+    /// <c>FormPresupuesto.AutocompleteApu.TemarAutocompleteApu</c> (issue #273).
     ///
     /// Invariantes de columnas: el chrome del grid se fija en los estilos
     /// COMPARTIDOS del <see cref="Controls.PresupuestoDataGridView"/> para que
@@ -62,6 +64,10 @@ namespace SOPRO.WinForms.Forms
             TemarToolbarPrincipal();
             TemarToolbarWorkspace();
             TemarStatus();
+
+            // Autocompletado y preview de APU (issue #273, excluido de #223):
+            // viste la lista desplegable y la tarjeta de vista previa.
+            TemarAutocompleteApu();
         }
 
         /// <summary>

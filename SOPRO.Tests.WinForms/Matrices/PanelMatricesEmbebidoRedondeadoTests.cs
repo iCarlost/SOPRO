@@ -124,8 +124,8 @@ public class PanelMatricesEmbebidoRedondeadoTests
             "El ancho mínimo de la columna eliminar no cambia.");
         Assert.AreEqual(FlatStyle.Flat, colEliminar.FlatStyle,
             "El estilo plano de la columna eliminar no cambia.");
-        Assert.AreEqual(Color.FromArgb(150, 0, 0), colEliminar.DefaultCellStyle.ForeColor,
-            "El color de la acción eliminar no cambia.");
+        Assert.AreEqual(SoproTheme.Colors.Error.ToArgb(), colEliminar.DefaultCellStyle.ForeColor.ToArgb(),
+            "La acción eliminar usa el token semántico de error de la paleta activa (#271).");
         Assert.AreEqual(DataGridViewContentAlignment.MiddleCenter, colEliminar.DefaultCellStyle.Alignment,
             "La alineación de la acción eliminar no cambia.");
 

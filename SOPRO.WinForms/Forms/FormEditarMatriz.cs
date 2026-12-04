@@ -393,10 +393,10 @@ ConfigurarGrid();
                 dgvComponentes,
                 conMenuCopia: true,
                 SoproTheme.Colors.SelBg,
-                Color.FromArgb(0, 120, 215),
+                MatrizGridTema.BordeCeldaActiva,
                 mostrarRowHeaders: false);
             dgvComponentes.RowHeadersVisible = false;
-            dgvComponentes.BackgroundColor = Color.White;
+            dgvComponentes.BackgroundColor = SoproTheme.Colors.Surface;
             dgvComponentes.RowTemplate.Height = 30;
             
             dgvComponentes.Columns.Clear();
@@ -458,7 +458,7 @@ ConfigurarGrid();
                 Name = "colEliminar", HeaderText = "", Text = "🗑",
                 UseColumnTextForButtonValue = true, Width = 40
             };
-            colEliminar.DefaultCellStyle.ForeColor = Color.Red;
+            colEliminar.DefaultCellStyle.ForeColor = SoproTheme.Colors.Error;
             dgvComponentes.Columns.Add(colEliminar);
 
             foreach (DataGridViewColumn columna in dgvComponentes.Columns)
@@ -469,6 +469,10 @@ ConfigurarGrid();
             dgvComponentes.CellEndEdit        += DgvComponentes_CellEndEdit;
             dgvComponentes.CellBeginEdit      += DgvComponentes_CellBeginEdit;
             dgvComponentes.CellFormatting     += DgvComponentes_CellFormatting;
+
+            // Chrome de tabla DESPUÉS del helper genérico y del helper de celdas:
+            // ambos fijan tonos históricos que la paleta activa debe pisar (#271).
+            MatrizGridTema.Aplicar(dgvComponentes);
         }
         
         private void CargarDatosMatriz()
