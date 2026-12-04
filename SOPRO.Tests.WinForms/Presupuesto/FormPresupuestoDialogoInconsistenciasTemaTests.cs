@@ -68,7 +68,7 @@ public class FormPresupuestoDialogoInconsistenciasTemaTests
         Assert.IsFalse(dialog.MinimizeBox, $"{preset}: sin minimizar");
         Assert.IsFalse(dialog.ShowInTaskbar, $"{preset}: fuera de la barra de tareas");
         Assert.AreEqual(FormStartPosition.CenterParent, dialog.StartPosition, $"{preset}: CenterParent");
-        Assert.AreEqual(FormPresupuesto.TamanoClienteInconsistencias, dialog.ClientSize, $"{preset}: tamaño cliente funcional 760×300");
+        Assert.AreEqual(FormPresupuesto.TamanoClienteInconsistencias, dialog.ClientSize, $"{preset}: tamaño cliente funcional 760×480");
         Assert.AreEqual(paleta.CenterBg, dialog.BackColor, $"{preset}: fondo del cuerpo");
 
         // Encabezado flotante: banda HeaderDark con título y mensaje.
@@ -191,6 +191,37 @@ public class FormPresupuestoDialogoInconsistenciasTemaTests
                 "IrAConceptoConInconsistencia",
                 BindingFlags.Instance | BindingFlags.NonPublic),
             "La navegación al concepto sigue existiendo.");
+    }
+
+    // =====================================================================
+    // Área útil de la lista (ajuste por revisión visual del issue #274)
+    // =====================================================================
+
+    [TestMethod]
+    public void Dialogo_AreaUtilDeLista_MuestraDelOrdenDeUnaDocenaDeFilas()
+    {
+        // La revisión visual (#274) mostró ~4 filas con el alto histórico
+        // (300): el cromo consume ~213px lógicos (header flotante, pie, aire
+        // del cuerpo y hint). Con 480 la lista rinde ~267px ≈ 10-11 filas
+        // (más del doble del área histórica).
+        using var dialog = FormPresupuesto.CrearDialogoInconsistencias(
+            CrearIssues(20), "Validación de presupuesto", bloquear: true, IrANada);
+        dialog.Show();
+        System.Windows.Forms.Application.DoEvents();
+        try
+        {
+            var lista = (ListBox)Buscar(dialog, "listInconsistencias");
+
+            Assert.IsTrue(lista.Height >= 260,
+                $"Área útil de lista: {lista.Height}px con cliente {dialog.ClientSize.Height}.");
+            Assert.IsTrue(lista.Height >= 10 * lista.ItemHeight,
+                $"Filas visibles: {lista.Height / Math.Max(1, lista.ItemHeight)} con item de {lista.ItemHeight}px.");
+            Assert.AreEqual(20, lista.Items.Count, "Las inconsistencias completas siguen cargadas.");
+        }
+        finally
+        {
+            dialog.Close();
+        }
     }
 
     // =====================================================================

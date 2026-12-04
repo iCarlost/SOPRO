@@ -52,11 +52,14 @@ namespace SOPRO.WinForms.Forms
         }
 
         /// <summary>
-        /// Tamaño cliente del diálogo de inconsistencias (px a 96 DPI). Igual
-        /// al histórico: el cromo ocupa el mismo espacio que ocupaban los
-        /// rótulos y el panel de botones legacy.
+        /// Tamaño cliente del diálogo de inconsistencias (px lógicos a 96 DPI).
+        /// El alto (480, antes 300) eleva el área útil de la lista de ~4-5 a
+        /// ~10-11 filas visibles sin ampliar el cromo ni cambiar textos.
+        /// Pendiente de validación visual en pantallas físicas muy pequeñas con
+        /// escalado alto: NO se recorta al área de trabajo, así que en esos
+        /// casos la ventana puede quedar más alta que el espacio disponible.
         /// </summary>
-        internal static readonly Size TamanoClienteInconsistencias = new(760, 300);
+        internal static readonly Size TamanoClienteInconsistencias = new(760, 480);
 
         /// <summary>
         /// Construye el diálogo de inconsistencias con el cromo compartido de
