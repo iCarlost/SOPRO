@@ -6,6 +6,13 @@ El formato se basa en [Keep a Changelog](https://keepachangelog.com/es/1.1.0/).
 
 ## [No publicado]
 
+## [1.25.0] - 2026-12-04
+
+### Cambiado
+- Se extiende la tematización visual a las tablas de matrices, al autocompletado con vista previa APU y a los diálogos de trabajo que quedaban pendientes, aplicando los tokens de las tres paletas.
+- Se conservan sin cambios el cálculo, la edición y selección de datos, el copiado, los formatos de usuario, la navegación y los contratos modales.
+- Algunas superficies secundarias continúan con estilo pendiente de revisión; la tematización integral sigue abierta fuera de esta entrega.
+
 ## [1.24.0] - 2026-12-03
 
 ### Cambiado
