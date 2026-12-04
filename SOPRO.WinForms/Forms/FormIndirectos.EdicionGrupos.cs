@@ -177,38 +177,89 @@ namespace SOPRO.WinForms.Forms
 
         /// <summary>
         /// Diálogo de entrada de texto simple (reemplaza Microsoft.VisualBasic.InputBox).
+        /// Delega la composición en <see cref="DialogoPedirTexto"/> (cromo
+        /// compartido, issue #274) y conserva el contrato: OK devuelve el texto
+        /// recortado, Cancelar devuelve null.
         /// </summary>
         private string PedirTexto(string prompt)
         {
-            using var dlg = new Form
-            {
-                Text = "SOPRO",
-                Width = 420,
-                Height = 130,
-                FormBorderStyle = FormBorderStyle.FixedDialog,
-                StartPosition = FormStartPosition.CenterParent,
-                MaximizeBox = false,
-                MinimizeBox = false
-            };
-            var lbl = new Label { Text = prompt, Location = new Point(12, 12), AutoSize = true };
-            var txt = new TextBox { Location = new Point(12, 32), Width = 380 };
-            var btnOk = new Button
-            {
-                Text = "Aceptar",
-                DialogResult = DialogResult.OK,
-                Location = new Point(220, 60),
-                Width = 80
-            };
-            var btnCancel = new Button
-            {
-                Text = "Cancelar",
-                DialogResult = DialogResult.Cancel,
-                Location = new Point(312, 60),
-                Width = 80
-            };
-            dlg.Controls.AddRange(new Control[] { lbl, txt, btnOk, btnCancel });
-            dlg.AcceptButton = btnOk; dlg.CancelButton = btnCancel;
-            return dlg.ShowDialog() == DialogResult.OK ? txt.Text.Trim() : null;
+            using var dlg = new DialogoPedirTexto(prompt);
+            return dlg.ShowDialog() == DialogResult.OK ? dlg.Valor : null;
         }
+    }
+
+    /// <summary>
+    /// Diálogo de entrada de texto simple de Indirectos (issue #274): cromo
+    /// del editor compartido (<see cref="SoproDialogTheme.AplicarCromoEditor"/>,
+    /// mismo registro que FormApariencia y los editores de catálogo) con la
+    /// paleta activa: encabezado, tarjeta con rótulo de prompt y campo, y pie
+    /// con Aceptar (primario) / Cancelar (secundario). Sólo presentación: la
+    /// semántica de la respuesta vive en <c>FormIndirectos.PedirTexto</c>.
+    /// </summary>
+    internal sealed class DialogoPedirTexto : Form
+    {
+        /// <summary>Tamaño cliente del diálogo (px a 96 DPI). Fijo: FixedDialog.</summary>
+        internal const int AnchoCliente = 420;
+        internal const int AltoCliente = 224;
+
+        private readonly TextBox _campo;
+
+        public DialogoPedirTexto(string prompt)
+        {
+            Text = "SOPRO";
+            AccessibleDescription = "Captura de texto sencillo.";
+
+            var btnAceptar = SoproDialogTheme.CrearBotonPrimario("Aceptar");
+            btnAceptar.Name = "btnAceptarPedirTexto";
+            btnAceptar.DialogResult = DialogResult.OK;
+            btnAceptar.AccessibleName = "Aceptar";
+
+            var btnCancelar = SoproDialogTheme.CrearBotonSecundario("Cancelar");
+            btnCancelar.Name = "btnCancelarPedirTexto";
+            btnCancelar.DialogResult = DialogResult.Cancel;
+            btnCancelar.AccessibleName = "Cancelar";
+
+            _campo = new TextBox { Name = "campoPedirTexto", Anchor = AnchorStyles.Left | AnchorStyles.Right };
+            SoproDialogTheme.AplicarEstiloCampo(_campo);
+            // El TextBox toma el fondo del sistema si no se fija: la tarjeta
+            // exige la superficie del tema.
+            _campo.BackColor = SoproTheme.Colors.Surface;
+            _campo.AccessibleName = prompt;
+
+            var rotulo = new Label { Text = prompt };
+            SoproDialogTheme.AplicarEstiloRotulo(rotulo);
+
+            // Rejilla de campo del editor: rótulo + campo al 100 %, medidos
+            // con la fuente real en el DPI del monitor (sin posiciones fijas).
+            var tabla = new TableLayoutPanel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = SoproTheme.Colors.Surface,
+                ColumnCount = 2,
+                AutoSize = true,
+                Margin = new Padding(0)
+            };
+            tabla.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            tabla.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            tabla.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            tabla.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            tabla.Controls.Add(rotulo, 0, 0);
+            tabla.Controls.Add(_campo, 1, 0);
+
+            SoproDialogTheme.AplicarCromoEditor(
+                this,
+                new Size(AnchoCliente, AltoCliente),
+                "SOPRO",
+                string.Empty,
+                tabla,
+                btnAceptar,
+                btnCancelar);
+        }
+
+        /// <summary>Texto capturado, recortado (contrato del InputBox reemplazado).</summary>
+        internal string Valor => _campo.Text.Trim();
+
+        /// <summary>Campo de texto (solo lectura externa para pruebas).</summary>
+        internal TextBox Campo => _campo;
     }
 }

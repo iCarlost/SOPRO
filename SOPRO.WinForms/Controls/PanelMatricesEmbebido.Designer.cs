@@ -31,7 +31,6 @@ namespace SOPRO.WinForms.Controls
         private static readonly Color ColorTextoSobreOscuro = Color.FromArgb(205, 210, 224);
         private static readonly Color ColorNeutro = Color.FromArgb(120, 120, 120);
         private static readonly Color ColorCostoDirecto = Color.FromArgb(46, 125, 50);
-        private static readonly Color ColorEliminar = Color.FromArgb(150, 0, 0);
         // Estado no modal sobre el header oscuro (contraste AA sobre #33334C).
         private static readonly Color EstadoExito = Color.FromArgb(150, 214, 160);
         private static readonly Color EstadoAdvertencia = Color.FromArgb(240, 200, 130);
@@ -498,10 +497,14 @@ namespace SOPRO.WinForms.Controls
                 _dgvComponentes,
                 conMenuCopia: false,
                 SoproTheme.Colors.SelBg,
-                Color.FromArgb(0, 120, 215),
+                MatrizGridTema.BordeCeldaActiva,
                 mostrarRowHeaders: false);
             // Se conserva la rejilla horizontal mínima del panel (sin líneas verticales).
             _dgvComponentes.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+            // Chrome de tabla con la paleta activa (#271): pisa los tonos históricos
+            // que AplicarEstiloSOPRO y DgvCeldaHelper acaban de fijar. No toca
+            // geometría compacta, selección, copiado ni menú contextual.
+            MatrizGridTema.Aplicar(_dgvComponentes);
 
             var right = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleRight };
             var center = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleCenter };
@@ -524,8 +527,9 @@ namespace SOPRO.WinForms.Controls
                     Name = "ColEliminar", HeaderText = "", AutoSizeMode = DataGridViewAutoSizeColumnMode.AllCells, MinimumWidth = 84, ReadOnly = true,
                     // Mismo glifo del editor de matriz (FormEditarMatriz, colEliminar);
                     // solo cambia el texto mostrado, sin tocar geometría ni estilos.
+                    // Color semántico de error de la paleta activa (#271).
                     Text = "🗑", UseColumnTextForButtonValue = true, FlatStyle = FlatStyle.Flat,
-                    DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleCenter, ForeColor = ColorEliminar }
+                    DefaultCellStyle = new DataGridViewCellStyle { Alignment = DataGridViewContentAlignment.MiddleCenter, ForeColor = SoproTheme.Colors.Error }
                 }
             });
             _dgvComponentes.CellClick += DgvComponentes_CellClick;
