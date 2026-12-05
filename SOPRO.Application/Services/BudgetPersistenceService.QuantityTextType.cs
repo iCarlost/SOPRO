@@ -1,4 +1,3 @@
-using System.Globalization;
 using Microsoft.EntityFrameworkCore;
 using SOPRO.Application.Models.Presupuesto;
 using SOPRO.Core.Entities;
@@ -275,11 +274,13 @@ namespace SOPRO.Application.Services
                         "la vista debe recargarse."));
 
             // Única fuente de aritmética de la edición: la misma que usa la pantalla.
+            // La cantidad ya es decimal (la UI la convirtió con SU cultura); se pasa
+            // sin serializarla para no reinterpretarla con otra cultura.
             // Sin matriz, el servicio canónico no produce cambios (la UI no recalcula).
             var quantity = BudgetRowEditFlowService.HandleQuantityCellChange(
                 proyecto,
                 concepto,
-                command.ProposedQuantity.ToString(CultureInfo.InvariantCulture));
+                command.ProposedQuantity);
 
             if (!quantity.HasChanges)
                 return BudgetWriteStep<BudgetQuantityEditSnapshot>.Abort(
