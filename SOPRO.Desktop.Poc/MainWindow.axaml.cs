@@ -1,27 +1,39 @@
 ﻿using System.Collections.ObjectModel;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
+using SOPRO.Application.Models.Presupuesto;
 
 namespace Sopro.DesktopPoc
 {
     public partial class MainWindow : Window
     {
-        private const int ColumnIndexDescripcion = 1;
-        private const int ColumnIndexCantidad = 4;
+        private const string HeaderDescripcion = "Descripción";
+        private const string HeaderCantidad = "Cantidad";
+        private const string HeaderUnidad = "Unidad";
 
         private readonly PocProjectController _controller = new();
         private readonly ObservableCollection<string> _log = [];
         private readonly ObservableCollection<PocBudgetRow> _rows = [];
+        private bool _editando;
 
-        public MainWindow()
+        public MainWindow() : this(new PocProjectController())
         {
+        }
+
+        internal MainWindow(PocProjectController controller)
+        {
+            _controller = controller;
             InitializeComponent();
             ListLog.ItemsSource = _log;
             GridPresupuesto.ItemsSource = _rows;
             GridPresupuesto.CellEditEnding += OnCellEditEnding;
+            GridPresupuesto.BeginningEdit += OnBeginningEdit;
+            GridPresupuesto.KeyDown += OnGridKeyDown;
 
             BtnElegirOrigen.Click += OnElegirOrigen;
             BtnPreparar.Click += OnPrepararCopia;
@@ -30,6 +42,7 @@ namespace Sopro.DesktopPoc
             BtnVerificarBloqueo.Click += OnVerificarBloqueo;
 
             MostrarFixturePorDefecto();
+            EstablecerEstado(preparando: false);
             Log("Prototipo listo. Elige un proyecto de prueba y prepara la copia.");
         }
 
@@ -87,6 +100,8 @@ namespace Sopro.DesktopPoc
             BtnCerrar.IsEnabled = !preparando && _controller.IsSessionOpen;
             BtnReabrir.IsEnabled = !preparando && !_controller.IsSessionOpen && _controller.CopyPath is not null;
             BtnVerificarBloqueo.IsEnabled = !preparando && _controller.IsSessionOpen;
+            // Sin sesión abierta la grilla no admite edición: nada que guardar.
+            GridPresupuesto.IsEnabled = !preparando && _controller.IsSessionOpen;
         }
 
         private async void OnElegirOrigen(object? sender, RoutedEventArgs e)
@@ -194,7 +209,7 @@ namespace Sopro.DesktopPoc
                 + "La verificación entre procesos corresponde a la sonda --probar-bloqueo del selfcheck.");
         }
 
-        private void MostrarSnapshot(PocSessionSnapshot snapshot)
+        internal void MostrarSnapshot(PocSessionSnapshot snapshot)
         {
             TxtCopia.Text = snapshot.CopyPath;
             PanelInfo.IsVisible = true;
@@ -204,7 +219,7 @@ namespace Sopro.DesktopPoc
                 + $"({snapshot.EditableRowCount} con matriz editable).";
         }
 
-        private void RefrescarFilas()
+        internal void RefrescarFilas()
         {
             try
             {
@@ -223,23 +238,28 @@ namespace Sopro.DesktopPoc
 
         private void OnCellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
         {
+            _editando = false;
             if (e.EditAction == DataGridEditAction.Cancel || e.Row.DataContext is not PocBudgetRow fila)
             {
                 return;
             }
 
-            var columnIndex = GridPresupuesto.Columns.IndexOf(e.Column);
+            // Enrutado por encabezado (estable aunque el usuario cambie anchos o
+            // el orden interno cambie): el reordenamiento de columnas está
+            // deshabilitado en el XAML y las cabeceras son la fuente única.
+            var header = (e.Column.Header as string)?.Trim();
             if (e.EditingElement is not TextBox editor)
             {
                 return;
             }
 
-            if (columnIndex == ColumnIndexCantidad)
+            if (header == HeaderCantidad)
             {
                 if (!fila.EditableCantidad)
                 {
-                    Log($"La fila {fila.Clave} es agrupador o no tiene matriz; la cantidad no es editable.");
-                    Dispatcher.UIThread.Post(RefrescarFilas);
+                    Log($"La fila \"{fila.Clave}\" (tipo {fila.Tipo}, id {fila.ConceptId}) es agrupador o no tiene "
+                        + "matriz; la cantidad no es editable.");
+                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
                     return;
                 }
 
@@ -247,17 +267,114 @@ namespace Sopro.DesktopPoc
                 {
                     Log($"Cantidad rechazada en {fila.Clave}: \"{editor.Text}\". Solo se aceptan el "
                         + "separador decimal y el signo de la cultura actual, sin separadores de grupo "
-                        + "ni exponente (fallo cerrado: no se escribió nada).");
-                    Dispatcher.UIThread.Post(RefrescarFilas);
+                        + "ni exponente (fallo cerrado: no se guardó nada).");
+                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
                     return;
                 }
 
-                var textoPropuesto = editor.Text.Trim();
-                Dispatcher.UIThread.Post(() => AplicarEdicionCantidad(fila, cantidad, textoPropuesto));
+                // Capturar el texto del editor EN el evento: tras el commit Avalonia
+                // retira/recicla el TextBox y su Text ya no es fiable. El refresco se
+                // agenda con prioridad Background para que el DataGrid termine su
+                // pipeline de commit antes de reconstruir el ItemsSource.
+                var textoCantidad = editor.Text.Trim();
+                Dispatcher.UIThread.Post(() => AplicarEdicionCantidad(fila, cantidad, textoCantidad), DispatcherPriority.Background);
             }
-            else if (columnIndex == ColumnIndexDescripcion)
+            else if (header == HeaderUnidad)
             {
-                Dispatcher.UIThread.Post(() => AplicarEdicionDescripcion(fila, editor.Text));
+                if (!fila.EditableCantidad)
+                {
+                    Log($"La fila \"{fila.Clave}\" (tipo {fila.Tipo}, id {fila.ConceptId}) es agrupador o no tiene "
+                        + "matriz; la unidad no es editable (mismo criterio que la cantidad: solo conceptos).");
+                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
+                    return;
+                }
+
+                if (!PocProjectController.TextoPropuestoValido(editor.Text))
+                {
+                    Log($"Unidad rechazada en {fila.Clave}: vacía o solo espacios (fallo cerrado: no se guardó nada).");
+                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
+                    return;
+                }
+
+                var textoUnidad = editor.Text;
+                Dispatcher.UIThread.Post(() => AplicarEdicionTexto(fila, BudgetTextEditField.Unidad, textoUnidad, "Unidad"), DispatcherPriority.Background);
+            }
+            else if (header == HeaderDescripcion)
+            {
+                if (!PocProjectController.TextoPropuestoValido(editor.Text))
+                {
+                    Log($"Descripción rechazada en {fila.Clave}: vacía o solo espacios (fallo cerrado: "
+                        + "no se guardó nada). Para dejarla en blanco usa la versión estable de escritorio.");
+                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
+                    return;
+                }
+
+                var textoDescripcion = editor.Text;
+                Dispatcher.UIThread.Post(() => AplicarEdicionTexto(fila, BudgetTextEditField.Descripcion, textoDescripcion, "Descripción"), DispatcherPriority.Background);
+            }
+        }
+
+        /// <summary>
+        /// Un solo clic sobre la celda ya actual entra en edición por diseño del
+        /// control (DataGrid: beginEdit cuando CurrentColumnIndex coincide). Se
+        /// cancela ese caso para exigir doble clic, F2 o teclear; el doble clic
+        /// llega con ClickCount=2 y pasa.
+        /// </summary>
+        private void OnBeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
+        {
+            if (e.EditingEventArgs is PointerPressedEventArgs puntero &&
+                puntero.ClickCount == 1)
+            {
+                e.Cancel = true;
+                return;
+            }
+
+            _editando = true;
+        }
+
+        /// <summary>
+        /// Teclear sobre la celda actual (sin edición) inicia la edición con el
+        /// carácter conservado, como en la versión estable: BeginEdit y el primer
+        /// carácter se escribe en el editor.
+        /// </summary>
+        private void OnGridKeyDown(object? sender, KeyEventArgs e)
+        {
+            if (_editando || !_controller.IsSessionOpen || GridPresupuesto.CurrentColumn is null)
+            {
+                return;
+            }
+
+            var texto = e.KeySymbol;
+            if (string.IsNullOrEmpty(texto) || texto.Length != 1 || char.IsControl(texto[0]))
+            {
+                return;
+            }
+
+            var header = (GridPresupuesto.CurrentColumn.Header as string)?.Trim();
+            if (header is not (HeaderCantidad or HeaderDescripcion or HeaderUnidad))
+            {
+                return;
+            }
+
+            if (GridPresupuesto.SelectedItem is not PocBudgetRow fila)
+            {
+                return;
+            }
+
+            if (header != HeaderDescripcion && !fila.EditableCantidad)
+            {
+                return;
+            }
+
+            e.Handled = true;
+            if (GridPresupuesto.BeginEdit(e))
+            {
+                var editor = GridPresupuesto.GetVisualDescendants().OfType<TextBox>().LastOrDefault();
+                if (editor is not null)
+                {
+                    editor.Text = texto;
+                    editor.CaretIndex = texto.Length;
+                }
             }
         }
 
@@ -280,18 +397,18 @@ namespace Sopro.DesktopPoc
             }
         }
 
-        private void AplicarEdicionDescripcion(PocBudgetRow fila, string texto)
+        private void AplicarEdicionTexto(PocBudgetRow fila, BudgetTextEditField campo, string texto, string etiqueta)
         {
             try
             {
-                var result = _controller.EditDescription(fila, texto);
+                var result = _controller.EditCampoTexto(fila, campo, texto);
                 Log(result.IsCommitted
-                    ? $"Descripción confirmada en {fila.Clave}."
-                    : $"Descripción no confirmada en {fila.Clave} ({result.Status}): {result.Message}");
+                    ? $"{etiqueta} confirmada en {fila.Clave}."
+                    : $"{etiqueta} no confirmada en {fila.Clave} ({result.Status}): {result.Message}");
             }
             catch (Exception ex)
             {
-                Log($"Error al confirmar la descripción de {fila.Clave}: {ex.Message}");
+                Log($"Error al confirmar {etiqueta.ToLowerInvariant()} de {fila.Clave}: {ex.Message}");
             }
             finally
             {

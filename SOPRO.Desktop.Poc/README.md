@@ -14,7 +14,7 @@ los comandos ADR-0001 (`BudgetPersistenceService.ExecuteQuantityEditCommand` /
 dotnet restore SOPRO.Desktop.Poc/SOPRO.Desktop.Poc.csproj --nologo
 dotnet build SOPRO.Desktop.Poc/SOPRO.Desktop.Poc.csproj -c Release --no-restore --nologo
 
-# Ciclo completo sin interfaz (14 pasos con las verificaciones 3b/4b; salida 0 = todo OK).
+# Ciclo completo sin interfaz (15 pasos con las verificaciones 3b/4b/4c; salida 0 = todo OK).
 # --workspace evita escribir en %USERPROFILE%\Documents\SOPRO; sin él usa el workspace real.
 # --cultura fuerza una cultura para validar la edición de cantidad (propone 1,5 y exige
 # que se persista exactamente 1,5 tras reabrir).
@@ -22,6 +22,18 @@ dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --selfcheck --wo
 
 # Sonda de bloqueo ENTRE PROCESOS (subproceso; lo invoca el selfcheck en el paso 3b)
 SOPRO.Desktop.Poc.exe --probar-bloqueo <ruta-de-la-copia>   # 0 = rechazada (esperado), 1 = NO rechazada, 3 = error
+
+# Sonda de interacción headless (ventana real en modo headless; NO ejercita edición inline,
+# ver limitaciones)
+dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-interaccion --workspace <carpeta-temporal>
+
+# Verificación de edición con interacción real del SO (UIA + teclado/ratón): lanza la GUI
+# con workspace temporal, edita cantidad (doble clic + Enter), cancela (Esc), edita
+# descripción y cierra con Alt+F4; verifica la base con --verificar-cantidad
+powershell -ExecutionPolicy Bypass -File SOPRO.Desktop.Poc\UIA-ValidacionGrilla.ps1
+
+# Lectura de solo verificación de una copia (cantidad y descripción por fila, cultura invariante)
+SOPRO.Desktop.Poc.exe --verificar-cantidad <ruta-de-la-copia>
 
 # Interfaz gráfica
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build
@@ -37,28 +49,68 @@ dotnet run --project SOPRO.Desktop.Poc -c Release --no-build
 3. Segunda apertura en el **mismo proceso** rechazada (válida como prueba de dos ventanas en
    Windows; NO es prueba entre procesos).
 3b. Sonda de bloqueo **entre procesos** real mediante subproceso (`--probar-bloqueo`).
+    Exigida en TODOS los sistemas: si falla, el selfcheck reporta FAIL en ese sistema
+    (un pase en Windows no declara resuelto el riesgo en Linux/macOS).
 4. Carga de grilla con `BudgetLoadService`; la visualización usa `ValuesByInternalName`
    (valores canónicos), no campos persistidos formateados por la PoC.
-4b. Parseo de cantidad sin ambigüedad de cultura en la entrada de la PoC.
+4b. Parseo de cantidad sin ambigüedad de cultura en la entrada de la PoC, verificado con
+    8 casos fijos en es-ES, es-MX y en-US (decimal simple aceptado en su cultura; texto de
+    otra cultura y con separadores de grupo rechazados) — repetible en cualquier equipo.
+4c. Validación de descripción en la PoC: vacía o de solo espacios se rechaza (fallo
+    cerrado) y no se guarda nada.
 5. Edición de cantidad con `ExecuteQuantityEditCommand` (ADR-0001). Con `--cultura` el valor
    propuesto es 1,5 y el paso 9 exige que se persista **exactamente 1,5** tras reabrir
    (verificado bajo es-ES y es-MX; el núcleo corrigió el vaivén de cultura en a8ab2a1/#281).
 6. Edición de descripción con los comandos ADR-0001 (contexto nuevo por operación, con
    transacción y bases esperadas; la descripción no transporta números).
 7. Recarga en caliente de la grilla (solo lectura).
-8–9. Cierre de sesión (candado liberado) y reapertura con persistencia verificada. Si la
-     edición de cantidad está deshabilitada, se exige además que la cantidad quede sin
-     cambios en la base.
+8–9. Cierre de sesión (candado liberado) y reapertura con persistencia verificada.
 10–12. Hash del original igual; cierre final sin residuo; copia eliminada si se pidió.
+
+## Robustez de la edición en la grilla (mejoras acotadas)
+
+- La edición usa **columnas de plantilla** (CellEditingTemplate con TextBox): el editor se
+  materializa siempre al abrir la celda y el binding solo entrega el valor inicial; no hay
+  escritura del control hacia los objetos de fila (sin setter) y la única vía de escritura
+  es la confirmación de la celda hacia los comandos ADR-0001. Las columnas de texto
+  (`DataGridTextColumn`) no garantizan edición con propiedades get-only: fue la causa del
+  reporte "no se puede editar nada de la grilla".
+- **Gestos alineados con la versión estable** (verificados con `UIA-ValidacionGrilla.ps1`):
+  un clic sencillo **solo selecciona** (el DataGrid entra en edición al hacer clic sobre la
+  celda ya actual; se cancela en `BeginningEdit` cuando `ClickCount==1`), doble clic y F2
+  editan, y **teclear sobre la celda actual inicia la edición conservando el carácter**
+  (`KeySymbol` + `BeginEdit(e)`, comportamiento que Avalonia 11.3 no trae).
+- **Unidad editable con el mismo criterio que la cantidad**: solo filas concepto con
+  matriz; en agrupadores se rechaza con mensaje y sin escritura (mismo comando canónico
+  `BudgetTextEditField.Unidad`).
+- El texto editado se captura **dentro del evento** `CellEditEnding` y el refresco de la
+  grilla se agenda con prioridad `Background`: leerlo más tarde devuelve `null` (Avalonia
+  retira/recicla el TextBox) y reconstruir el `ItemsSource` durante el pipeline de commit
+  del control dejaba un editor huérfano que bloqueaba F2/teclear. Ambos defectos se
+  observaron con la automatización y se corrigieron.
+- Se corrigió el binding roto de la columna Importe (`ImporteTotal` no existía; el valor
+  canónico es `Importe`).
+- El enrutado de la celda editada se hace por **encabezado** ("Cantidad", "Descripción") y
+  no por índice; `CanUserReorderColumns="False"` evita que el usuario invalide el mapa.
+- La grilla queda deshabilitada mientras no hay sesión abierta (nada que guardar) y
+  durante la preparación de una copia.
+- La descripción vacía o de solo espacios se rechaza con mensaje y sin escritura.
+- El cierre de la ventana cierra la sesión (contexto + candado) y una copia huérfana
+  producto de una apertura fallida se elimina automáticamente.
 
 ## Limitaciones documentadas (no afirmar como probadas)
 
 - **Solo se ejecutó en Windows.** Ninguna compatibilidad Linux/macOS está demostrada hasta
   correr los mismos escenarios en los tres sistemas.
-- **Riesgo de candado en Unix, sin validar:** en .NET sobre Unix la semántica de
-  `FileShare` se apoya en bloqueos `fcntl` por proceso; la sonda de mismo proceso (paso 3)
-  puede dar un falso negativo en Unix. La sonda entre procesos (3b) es la verificación
-  válida, pero su resultado en Linux/macOS está pendiente de ejecutar.
+- **Riesgo de candado en Unix, sin validar:** la sonda de bloqueo entre procesos (3b) es
+  una exigencia en todos los sistemas — si un subproceso abre la copia con la sesión
+  activa, el selfcheck falla en ese sistema en lugar de reportar OK. Su resultado todavía
+  no se ha ejecutado en Linux/macOS, así que el comportamiento del candado allí es
+  desconocido, no "probado" ni "descartado". Limitación adicional conocida del diseño de
+  `WorkspaceLock` (no reproducida aquí): el candado es el handle y el archivo `.lock` se
+  borra después de liberarlo, lo que deja una ventana de carrera entre instancias
+  cooperativas sobre archivos locales; aplica al workspace local y no hay validación de
+  escenarios de red ni de varias máquinas.
 - **Vaivén de cultura en la escritura de cantidad: corregido en el núcleo (a8ab2a1/#281).**
   Antes, `StageQuantityEdit` serializaba el decimal con cultura invariante y
   `HandleQuantityCellChange` lo reparseaba con la cultura actual, corrompiendo 1,5 → 15 en
@@ -72,6 +124,23 @@ dotnet run --project SOPRO.Desktop.Poc -c Release --no-build
 - **Pegado deshabilitado:** el pegado de portapapeles se retiró de la PoC porque una
   integración fiable (multirrango con `BudgetClipboardPasteService` y asignación de columnas)
   excede el alcance del prototipo; el pegado ingenuo de una celda no era seguro.
+- **Interacción de grilla: verificada en Windows con automatización real del SO** (script
+  `UIA-ValidacionGrilla.ps1`, UIA + teclado y ratón reales sobre la GUI lanzada con
+  `--workspace` temporal, con comprobación del hash del original antes/después). Gestos y
+  resultados observados: clic sencillo no edita; doble clic abre el editor con el valor
+  canónico y Enter persiste (cantidad 2.0 → 25.0); F2 sobre la celda actual edita y
+  persiste (25.0 → 26.0); teclear "8" inicia la edición conservando el carácter y persiste
+  (8.0); Esc cancela sin escribir; unidad y descripción de la fila concepto se editan y
+  persisten (M3, POC-UI); en el agrupador (tipo Capitulo) la edición de cantidad y de
+  unidad se rechaza con mensaje y sin escritura; Alt+F4 cierra la app y el candado queda
+  liberado. **No verificado:** Tab como confirmación, multiselección, rendimiento, ni
+  ninguna corrida en Linux/macOS. La sonda `--probar-interaccion` (headless) cubre
+  ventana/sesión/carga/navegación; la edición inline no puede ejercitarse headless con la
+  API pública de Avalonia 11.3.23 (documentado arriba).
+- **Cálculo intacto:** la edición de cantidad usa los mismos servicios del núcleo que la
+  versión estable (recalcula P.U./Importe y agrupadores); la PoC no agrega ni altera
+  aritmética. La comparación pantalla a pantalla con WinForms sobre la misma copia sigue
+  siendo un escenario manual pendiente.
 - **Volumen y rendimiento de la grilla:** el fixture sintético tiene 11 filas; la medición
   con datos representativos queda pendiente (ADR, paso 4).
 - **Fuera de alcance:** informes PDF/Excel (GDI), "Guardar como" con el proyecto abierto,

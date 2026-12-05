@@ -18,6 +18,16 @@ internal static class Program
             return LockProbe.Run(rutaBloqueo);
         }
 
+        if (TryGetOption(args, "--verificar-cantidad", out var rutaCopia))
+        {
+            return CopyQuantityProbe.Run(rutaCopia);
+        }
+
+        if (args.Any(a => a.Equals("--probar-interaccion", StringComparison.OrdinalIgnoreCase)))
+        {
+            return HeadlessInteractionChecks.Run(args);
+        }
+
         if (args.Any(a => a.Equals("--selfcheck", StringComparison.OrdinalIgnoreCase)))
         {
             return SelfCheckRunner.Run(args);

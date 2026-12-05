@@ -1,5 +1,6 @@
 ﻿using System.Globalization;
 using SOPRO.Application.Contracts;
+using SOPRO.Application.Models.Presupuesto;
 using SOPRO.Application.Services;
 
 namespace Sopro.DesktopPoc
@@ -116,7 +117,11 @@ namespace Sopro.DesktopPoc
                 Console.WriteLine("[FAIL] La semántica de bloqueo no rechazó la segunda apertura en el mismo proceso.");
             }
 
-            var crossProcessExpected = OperatingSystem.IsWindows();
+            // Fallo cerrado en TODOS los sistemas: si un subproceso independiente
+            // logra abrir la copia con la sesión activa, el selfcheck falla aquí
+            // mismo. El resultado es por corrida y por sistema operativo: pasarlo
+            // en Windows no declara resuelto el riesgo en Linux/macOS ni la
+            // carrera de borrado posterior a la liberación del candado.
             Step(ref passed, "3b. Sonda ENTRE PROCESOS real (subproceso --probar-bloqueo)", () =>
             {
                 var (exitCode, output) = RunLockProbeSubprocess(controller.CopyPath!);
@@ -131,17 +136,13 @@ namespace Sopro.DesktopPoc
                 }
 
                 return $"FALLO: la sonda entre procesos terminó con código {exitCode}: {output}";
-            }, requiresSuccess: crossProcessExpected);
-            if (!crossProcessExpected)
-            {
-                Console.WriteLine("       Nota: en esta plataforma el resultado de la sonda se registra sin exigirlo; "
-                    + "la semántica de candado entre procesos debe validarse con una corrida en ese SO.");
-            }
+            });
 
             decimal originalQuantity = 0m;
             decimal proposedQuantity = 0m;
             string originalDescription = string.Empty;
             string proposedDescription = string.Empty;
+            var unidadPropuestaEdicion = string.Empty;
             string editedRowClave = string.Empty;
             PocBudgetRow[] rows = [];
 
@@ -160,15 +161,56 @@ namespace Sopro.DesktopPoc
                     : $"Fila {editedRowClave}: cantidad {originalQuantity}, {rows.Length} filas totales";
             });
 
-            Step(ref passed, "4b. Parseo de cantidad sin ambigüedad de cultura (TryParseCantidad)", () =>
+            Step(ref passed, "4b. Parseo de cantidad sin ambigüedad en varias culturas (TryParseCantidad)", () =>
             {
-                var formato = CultureInfo.CurrentCulture.NumberFormat;
-                var valido = PocProjectController.TryParseCantidad($"1{formato.NumberDecimalSeparator}5", out var valor);
-                var conGrupo = PocProjectController.TryParseCantidad(
-                    $"1{formato.NumberGroupSeparator}234{formato.NumberDecimalSeparator}5", out _);
-                return valido && valor == 1.5m && !conGrupo
-                    ? $"Decimal simple aceptado; separador de grupo ({formato.NumberGroupSeparator}) rechazado"
-                    : $"FALLO: valido={valido}, valor={valor}, conGrupo={conGrupo}";
+                var fallos = new List<string>();
+                var casos = new (string Cultura, string Texto, bool Esperado, decimal Valor)[]
+                {
+                    ("es-ES", "1,5", true, 1.5m),
+                    ("es-ES", "1.5", false, 0m),
+                    ("es-ES", "1.234", false, 0m),
+                    ("es-MX", "1.5", true, 1.5m),
+                    ("es-MX", "1,5", false, 0m),
+                    ("es-MX", "1,234.5", false, 0m),
+                    ("en-US", "1.5", true, 1.5m),
+                    ("en-US", "1,234.5", false, 0m)
+                };
+
+                foreach (var (culturaNombre, texto, esperado, valorEsperado) in casos)
+                {
+                    var cultura = new CultureInfo(culturaNombre);
+                    var aceptado = PocProjectController.TryParseCantidad(texto, out var valor, cultura);
+                    if (aceptado != esperado || (aceptado && valor != valorEsperado))
+                    {
+                        fallos.Add($"{culturaNombre} \"{texto}\": aceptado={aceptado}, valor={valor}, "
+                            + $"esperado={esperado}/{valorEsperado}");
+                    }
+                }
+
+                return fallos.Count == 0
+                    ? $"{casos.Length} casos verificados: decimal simple aceptado en su cultura; "
+                    + "texto de otra cultura y con separadores de grupo rechazados"
+                    : $"FALLO: {string.Join("; ", fallos)}";
+            });
+
+            Step(ref passed, "4c. Validación de descripción en la PoC (fallo cerrado)", () =>
+            {
+                var casos = new (string? Texto, bool Esperado)[]
+                {
+                    ("Texto válido", true),
+                    (" ", false),
+                    ("", false),
+                    (null, false)
+                };
+
+                var fallos = casos
+                    .Where(c => PocProjectController.TextoPropuestoValido(c.Texto) != c.Esperado)
+                    .Select(c => $"\"{c.Texto}\"")
+                    .ToList();
+
+                return fallos.Count == 0
+                    ? "Texto vacío o de solo espacios rechazado; texto válido aceptado"
+                    : $"FALLO: casos desviados: {string.Join(", ", fallos)}";
             });
 
             Step(ref passed, "5. Edición de cantidad con ExecuteQuantityEditCommand (ADR-0001)", () =>
@@ -180,13 +222,18 @@ namespace Sopro.DesktopPoc
                     : $"FALLO: no confirmada ({result.Status}): {result.Message}";
             });
 
-            Step(ref passed, "6. Edición de descripción con ExecuteTextEditCommand (ADR-0001)", () =>
+            Step(ref passed, "6. Ediciones de texto con ExecuteTextEditCommand (ADR-0001): descripción y unidad", () =>
             {
-                var row = controller.LoadRows().First(r => r.Clave == editedRowClave);
-                var result = controller.EditDescription(row, proposedDescription);
-                return result.IsCommitted
-                    ? "Confirmada"
-                    : $"FALLO: no confirmada ({result.Status}): {result.Message}";
+                var fila = controller.LoadRows().First(r => r.Clave == editedRowClave);
+                var descripcion = controller.EditCampoTexto(fila, BudgetTextEditField.Descripcion, proposedDescription);
+                var filaTrasDescripcion = controller.LoadRows().First(r => r.Clave == editedRowClave);
+                var unidadPropuesta = filaTrasDescripcion.Unidad + "-P";
+                var unidad = controller.EditCampoTexto(filaTrasDescripcion, BudgetTextEditField.Unidad, unidadPropuesta);
+                unidadPropuestaEdicion = unidad.IsCommitted ? unidadPropuesta : unidadPropuestaEdicion;
+                var ok = descripcion.IsCommitted && unidad.IsCommitted;
+                return ok
+                    ? "Descripción y unidad confirmadas con el comando canónico"
+                    : $"FALLO: descripción=({descripcion.Status}) unidad=({unidad.Status})";
             });
 
             Step(ref passed, "7. Recarga en caliente de la grilla con la sesión abierta", () =>
@@ -212,11 +259,15 @@ namespace Sopro.DesktopPoc
                 var persistedDescription = row.Concepto.Descripcion ?? string.Empty;
 
                 var descriptionOk = string.Equals(persistedDescription, proposedDescription, StringComparison.Ordinal);
+                var persistedUnidad = row.Concepto.Unidad ?? string.Empty;
+                var unidadOk = string.IsNullOrWhiteSpace(unidadPropuestaEdicion)
+                    || string.Equals(persistedUnidad, unidadPropuestaEdicion, StringComparison.Ordinal);
                 var quantityOk = persistedQuantity == proposedQuantity;
-                return quantityOk && descriptionOk
-                    ? $"Cantidad persistida exactamente {persistedQuantity} y descripción persistida "
-                    + "correctas (sin corrupción de cultura)"
+                return quantityOk && descriptionOk && unidadOk
+                    ? $"Cantidad persistida exactamente {persistedQuantity}, unidad {persistedUnidad} y "
+                    + "descripción correctas (sin corrupción de cultura)"
                     : $"FALLO: cantidad={persistedQuantity} (esperada exactamente {proposedQuantity}), "
+                    + $"unidad={persistedUnidad} (esperada {unidadPropuestaEdicion}), "
                     + $"descripción={persistedDescription} (esperada {proposedDescription})";
             });
 

@@ -1,4 +1,4 @@
-﻿<Window xmlns="https://github.com/avaloniaui"
+<Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         x:Class="Sopro.DesktopPoc.MainWindow"
         Title="SOPRO — PoC escritorio multiplataforma (ADR-0003)"
@@ -52,26 +52,61 @@
           <StackPanel Orientation="Horizontal" Spacing="10" Margin="14,12,14,4">
             <TextBlock Classes="poc-title" FontSize="15" Text="Presupuesto de la copia" />
             <TextBlock Classes="poc-caption" VerticalAlignment="Bottom"
-                       Text="Cantidad y Descripción son editables (ruta ADR-0001); la visualización usa los valores canónicos de BudgetLoadService. El pegado está deshabilitado en esta PoC." />
+                       Text="Cantidad, Descripción y Unidad son editables (ruta ADR-0001); la visualización usa los valores canónicos de BudgetLoadService. Un clic solo selecciona; doble clic, F2 o teclear entran en edición. El pegado está deshabilitado en esta PoC." />
           </StackPanel>
           <DataGrid Grid.Row="1" Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
                     AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"
+                    CanUserReorderColumns="False"
                     SelectionMode="Single" IsReadOnly="False" RowHeight="32">
             <DataGrid.Columns>
               <DataGridTextColumn Header="Clave" Width="130" IsReadOnly="True"
-                                  Binding="{Binding Clave}" />
-              <DataGridTextColumn Header="Descripción" Width="420"
-                                  Binding="{Binding Descripcion}" />
-              <DataGridTextColumn Header="Unidad" Width="80" IsReadOnly="True"
-                                  Binding="{Binding Unidad}" />
+                                  Binding="{Binding Clave, Mode=OneWay}" />
+              <DataGridTemplateColumn Header="Descripción" Width="420">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Descripcion, Mode=OneWay}" VerticalAlignment="Center" Margin="6,0" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+                <DataGridTemplateColumn.CellEditingTemplate>
+                  <DataTemplate>
+                    <TextBox Text="{Binding Descripcion, Mode=OneWay}" BorderThickness="0"
+                             Background="Transparent" MinHeight="28" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellEditingTemplate>
+              </DataGridTemplateColumn>
+              <DataGridTemplateColumn Header="Unidad" Width="80">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Unidad, Mode=OneWay}" VerticalAlignment="Center" Margin="6,0" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+                <DataGridTemplateColumn.CellEditingTemplate>
+                  <DataTemplate>
+                    <TextBox Text="{Binding Unidad, Mode=OneWay}" BorderThickness="0"
+                             Background="Transparent" MinHeight="28" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellEditingTemplate>
+              </DataGridTemplateColumn>
               <DataGridTextColumn Header="Tipo" Width="90" IsReadOnly="True"
-                                  Binding="{Binding Tipo}" />
-              <DataGridTextColumn Header="Cantidad" Width="110"
-                                  Binding="{Binding Cantidad}" />
+                                  Binding="{Binding Tipo, Mode=OneWay}" />
+              <DataGridTemplateColumn Header="Cantidad" Width="110">
+                <DataGridTemplateColumn.CellTemplate>
+                  <DataTemplate>
+                    <TextBlock Text="{Binding Cantidad, Mode=OneWay}" VerticalAlignment="Center"
+                               HorizontalAlignment="Right" Margin="6,0" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellTemplate>
+                <DataGridTemplateColumn.CellEditingTemplate>
+                  <DataTemplate>
+                    <TextBox Text="{Binding Cantidad, Mode=OneWay}" BorderThickness="0"
+                             Background="Transparent" MinHeight="28" TextAlignment="Right" />
+                  </DataTemplate>
+                </DataGridTemplateColumn.CellEditingTemplate>
+              </DataGridTemplateColumn>
               <DataGridTextColumn Header="P.U." Width="130" IsReadOnly="True"
-                                  Binding="{Binding PrecioUnitario}" />
+                                  Binding="{Binding PrecioUnitario, Mode=OneWay}" />
               <DataGridTextColumn Header="Importe" Width="*" IsReadOnly="True"
-                                  Binding="{Binding ImporteTotal}" />
+                                  Binding="{Binding Importe, Mode=OneWay}" />
             </DataGrid.Columns>
           </DataGrid>
         </Grid>

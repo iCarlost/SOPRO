@@ -168,14 +168,15 @@ namespace Sopro.DesktopPoc
 
         /// <summary>
         /// Parseo de cantidad sin ambigüedad de cultura: se permiten separador
-        /// decimal, signo y espacios de la cultura actual, pero NUNCA separadores
-        /// de grupo ni exponente. Con eso "1,5" y "1.5" no pueden reinterpretarse
-        /// como magnitudes distintas en ninguna cultura: o parsea sin ambigüedad
-        /// o falla cerrado sin escribir nada. La visualización canónica incluye
-        /// separadores de grupo para valores grandes, así que esa edición inline
-        /// se rechaza con mensaje en lugar de corromperse.
+        /// decimal, signo y espacios de la cultura indicada (por omisión la
+        /// actual), pero NUNCA separadores de grupo ni exponente. Con eso "1,5" y
+        /// "1.5" no pueden reinterpretarse como magnitudes distintas en ninguna
+        /// cultura: o parsea sin ambigüedad o falla cerrado sin escribir nada. La
+        /// visualización canónica incluye separadores de grupo para valores
+        /// grandes, así que esa edición inline se rechaza con mensaje en lugar de
+        /// corromperse.
         /// </summary>
-        public static bool TryParseCantidad(string? texto, out decimal cantidad)
+        public static bool TryParseCantidad(string? texto, out decimal cantidad, CultureInfo? cultura = null)
         {
             cantidad = 0m;
             if (string.IsNullOrWhiteSpace(texto))
@@ -183,19 +184,31 @@ namespace Sopro.DesktopPoc
                 return false;
             }
 
+            var formato = (cultura ?? CultureInfo.CurrentCulture).NumberFormat;
+
             const NumberStyles estilosSinGrupo = NumberStyles.AllowLeadingWhite
                 | NumberStyles.AllowTrailingWhite
                 | NumberStyles.AllowLeadingSign
                 | NumberStyles.AllowDecimalPoint;
 
-            var grupo = CultureInfo.CurrentCulture.NumberFormat.NumberGroupSeparator;
+            var grupo = formato.NumberGroupSeparator;
             if (grupo.Length > 0 && texto.Contains(grupo, StringComparison.Ordinal))
             {
                 return false;
             }
 
-            return decimal.TryParse(texto, estilosSinGrupo, CultureInfo.CurrentCulture, out cantidad);
+            return decimal.TryParse(texto, estilosSinGrupo, formato, out cantidad);
         }
+
+        /// <summary>
+        /// Validación de texto propuesto en la grilla de la PoC (descripción y
+        /// unidad): rechaza vacío o solo espacios (fallo cerrado, no se guarda
+        /// nada). Es una regla del prototipo para evitar limpiezas accidentales de
+        /// la celda; la ruta de persistencia es la misma de siempre y el resto
+        /// del comportamiento de cálculo no cambia.
+        /// </summary>
+        public static bool TextoPropuestoValido(string? texto)
+            => !string.IsNullOrWhiteSpace(texto);
 
         public PocSessionSnapshot LoadSnapshot()
         {
@@ -263,7 +276,7 @@ namespace Sopro.DesktopPoc
             return new PocEditResult(result.IsCommitted, result.Status.ToString(), result.Message ?? string.Empty);
         }
 
-        public PocEditResult EditDescription(PocBudgetRow row, string proposedDescription)
+        public PocEditResult EditCampoTexto(PocBudgetRow row, BudgetTextEditField campo, string proposedValue)
         {
             ArgumentNullException.ThrowIfNull(row);
             if (Session is null)
@@ -271,13 +284,21 @@ namespace Sopro.DesktopPoc
                 throw new InvalidOperationException("No hay sesión abierta.");
             }
 
+            var valorEsperado = campo switch
+            {
+                BudgetTextEditField.Descripcion => row.Descripcion,
+                BudgetTextEditField.Unidad => row.Unidad,
+                BudgetTextEditField.Observaciones => row.Concepto.Notas ?? string.Empty,
+                _ => throw new ArgumentOutOfRangeException(nameof(campo))
+            };
+
             var proyecto = Session.Project;
             var command = new BudgetTextEditCommand(
                 proyecto.Id,
                 row.Concepto.Id,
-                BudgetTextEditField.Descripcion,
-                expectedValue: row.Descripcion,
-                proposedValue: proposedDescription);
+                campo,
+                valorEsperado,
+                proposedValue);
 
             var result = BudgetPersistenceService.ExecuteTextEditCommand(
                 _dbContextFactory,
