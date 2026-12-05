@@ -1,0 +1,239 @@
+name: SOPRO PoC multiplataforma
+
+# Workflow dedicado a la rama de migración de la PoC Avalonia (ADR-0003).
+# No se dispara en main ni en pull_request: no sustituye ci.yml y no publica
+# artefactos ni instaladores.
+#
+# Qué comprueba: que la PoC restaura, compila y ejecuta su ciclo
+# duplicar -> abrir -> editar -> cerrar -> reabrir en Windows, Linux y macOS,
+# con es-ES y es-MX, usando un workspace temporal aislado por runner.
+#
+# Qué NO comprueba: la interfaz visual, la edición inline de la grilla, ni la
+# ausencia de la carrera del candado entre procesos. El paso 3b del selfcheck
+# solo verifica que un subproceso independiente es rechazado en cada runner;
+# no demuestra que el borrado posterior a la liberación del candado sea seguro.
+
+on:
+  push:
+    branches:
+      - omos/multiplataforma-desktop
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sopro-poc-multiplataforma-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  poc-multiplataforma:
+    name: PoC multiplataforma (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        os:
+          - windows-latest
+          - ubuntu-latest
+          - macos-latest
+
+    env:
+      DOTNET_NOLOGO: "true"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "true"
+      DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
+      POC_PROJECT: SOPRO.Desktop.Poc/SOPRO.Desktop.Poc.csproj
+      POC_FIXTURE: SOPRO.Tests/TestData/proyecto-sintetico-vial-demo.db
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET SDK from global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      # SOPRO.Calculation conserva net8.0 por compatibilidad del paquete NuGet.
+      # El SDK 8 solo aporta su targeting pack; global.json mantiene 10.0.400
+      # como SDK de compilación, igual que hace ci.yml.
+      - name: Setup .NET 8 SDK for net8.0 targeting pack
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Verify SDK selected by global.json
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $globalJson = Get-Content -LiteralPath 'global.json' -Raw | ConvertFrom-Json
+          $pinned = [string]$globalJson.sdk.version
+          $actual = (& dotnet --version).Trim()
+          if ($LASTEXITCODE -ne 0) { throw 'dotnet --version falló.' }
+
+          $prefix = (($pinned -split '\.')[0..1] -join '.') + '.'
+          Write-Host "global.json sdk.version=$pinned; dotnet --version=$actual"
+          if (-not $actual.StartsWith($prefix, [System.StringComparison]::Ordinal)) {
+            throw "El SDK activo '$actual' no pertenece a la línea '$pinned' de global.json."
+          }
+
+      - name: Restore PoC
+        run: dotnet restore "${{ env.POC_PROJECT }}" --nologo
+
+      - name: Build PoC (Release)
+        run: dotnet build "${{ env.POC_PROJECT }}" --configuration Release --no-restore --nologo
+
+      - name: Resolve PoC executable and fixture
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+
+          $exe = Join-Path $env:GITHUB_WORKSPACE 'SOPRO.Desktop.Poc/bin/Release/net10.0/SOPRO.Desktop.Poc'
+          if ($env:RUNNER_OS -eq 'Windows') { $exe = "$exe.exe" }
+          $fixture = Join-Path $env:GITHUB_WORKSPACE $env:POC_FIXTURE
+
+          if (-not (Test-Path -LiteralPath $exe)) { throw "No se encontró el ejecutable de la PoC: $exe" }
+          if (-not (Test-Path -LiteralPath $fixture)) { throw "No se encontró el fixture: $fixture" }
+
+          Add-Content -Path $env:GITHUB_ENV -Value "POC_EXE=$exe"
+          Add-Content -Path $env:GITHUB_ENV -Value "POC_FIXTURE_PATH=$fixture"
+          Write-Host "POC_EXE=$exe"
+          Write-Host "POC_FIXTURE_PATH=$fixture"
+
+      # Cada paso usa un subdirectorio propio bajo RUNNER_TEMP. Nunca se pasa
+      # --workspace apuntando a Documentos ni a proyectos del usuario, y
+      # --limpiar-copia elimina la copia publicada al terminar.
+      - name: Selfcheck es-ES (duplicar/abrir/editar/cerrar/reabrir)
+        id: selfcheck_es_es
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "poc-multiplataforma-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $ws = Join-Path $root 'selfcheck-es-ES'
+          if (Test-Path -LiteralPath $ws) { Remove-Item -LiteralPath $ws -Recurse -Force }
+          New-Item -ItemType Directory -Path $ws -Force | Out-Null
+
+          try {
+            & $env:POC_EXE --selfcheck --origen $env:POC_FIXTURE_PATH --workspace $ws --limpiar-copia --cultura es-ES
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { throw "El selfcheck es-ES terminó con código $code." }
+          }
+          finally {
+            if (Test-Path -LiteralPath $ws) {
+              Remove-Item -LiteralPath $ws -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Selfcheck es-MX (duplicar/abrir/editar/cerrar/reabrir)
+        id: selfcheck_es_mx
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "poc-multiplataforma-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $ws = Join-Path $root 'selfcheck-es-MX'
+          if (Test-Path -LiteralPath $ws) { Remove-Item -LiteralPath $ws -Recurse -Force }
+          New-Item -ItemType Directory -Path $ws -Force | Out-Null
+
+          try {
+            & $env:POC_EXE --selfcheck --origen $env:POC_FIXTURE_PATH --workspace $ws --limpiar-copia --cultura es-MX
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { throw "El selfcheck es-MX terminó con código $code." }
+          }
+          finally {
+            if (Test-Path -LiteralPath $ws) {
+              Remove-Item -LiteralPath $ws -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      # Interacción a nivel de framework con Avalonia.Headless (sin pantalla).
+      # No abre una ventana del SO ni valida la GUI visual; la edición inline
+      # sigue fuera de cobertura (limitación documentada en el README de la PoC).
+      - name: Headless framework interaction (no visual UI)
+        id: headless
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "poc-multiplataforma-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $ws = Join-Path $root 'headless'
+          if (Test-Path -LiteralPath $ws) { Remove-Item -LiteralPath $ws -Recurse -Force }
+          New-Item -ItemType Directory -Path $ws -Force | Out-Null
+
+          try {
+            & $env:POC_EXE --probar-interaccion --workspace $ws
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { throw "La interacción headless terminó con código $code." }
+          }
+          finally {
+            if (Test-Path -LiteralPath $ws) {
+              Remove-Item -LiteralPath $ws -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      - name: Assert repository stayed clean
+        if: always()
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $status = @(git status --porcelain)
+          if ($LASTEXITCODE -ne 0) { throw 'git status falló.' }
+          if ($status.Count -gt 0) {
+            $status | ForEach-Object { Write-Host $_ }
+            throw 'Las pruebas modificaron el árbol del repositorio; debían usar solo RUNNER_TEMP.'
+          }
+          Write-Host 'Árbol del repositorio sin cambios.'
+
+      - name: Summarize check outcomes
+        if: always()
+        shell: pwsh
+        env:
+          HEADLESS_OUTCOME: ${{ steps.headless.outcome }}
+          SELFCHECK_ES_ES_OUTCOME: ${{ steps.selfcheck_es_es.outcome }}
+          SELFCHECK_ES_MX_OUTCOME: ${{ steps.selfcheck_es_mx.outcome }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $rows = @(
+            [pscustomobject]@{ Check = 'Selfcheck es-ES'; Outcome = $env:SELFCHECK_ES_ES_OUTCOME },
+            [pscustomobject]@{ Check = 'Selfcheck es-MX'; Outcome = $env:SELFCHECK_ES_MX_OUTCOME },
+            [pscustomobject]@{ Check = 'Headless framework interaction'; Outcome = $env:HEADLESS_OUTCOME }
+          )
+          $rows | Format-Table -AutoSize | Out-String | Write-Host
+
+          if ($env:GITHUB_STEP_SUMMARY) {
+            $lines = @(
+              '### PoC multiplataforma',
+              '',
+              '| Comprobación | Resultado |',
+              '| --- | --- |'
+            )
+            $lines += $rows | ForEach-Object { "| $($_.Check) | $($_.Outcome) |" }
+            Add-Content -Path $env:GITHUB_STEP_SUMMARY -Value $lines
+          }
+
+          $failed = @($rows | Where-Object { $_.Outcome -notin @('success', 'skipped') })
+          if ($failed.Count -gt 0) {
+            throw "$($failed.Count) comprobación(es) no pasaron: $($failed.Check -join ', ')."
+          }
+
+      - name: Clean temporary workspaces
+        if: always()
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP "poc-multiplataforma-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          if (Test-Path -LiteralPath $root) {
+            Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+          }
+          if (Test-Path -LiteralPath $root) {
+            Write-Warning "No se pudo eliminar por completo el workspace temporal: $root"
+          }
+          else {
+            Write-Host "Workspace temporal eliminado: $root"
+          }
