@@ -83,7 +83,22 @@ dotnet run --project SOPRO.Desktop.Poc -c Release --no-build
 - **Unidad editable con el mismo criterio que la cantidad**: solo filas concepto con
   matriz; en agrupadores se rechaza con mensaje y sin escritura (mismo comando canónico
   `BudgetTextEditField.Unidad`).
-- El texto editado se captura **dentro del evento** `CellEditEnding` y el refresco de la
+- **Totales de agrupadores con paridad visual de la versión estable**: BudgetLoadService
+  presenta el CostoDirectoTotal persistido, mientras WinForms recalcula las sumas visibles
+  al cargar (`RecalcularTodosLosTotales` con `sincronizarEntidades: false`) usando
+  `BudgetHierarchyService.CalculateAggregatorTotals` sobre los importes visibles de los
+  conceptos hoja. La PoC replica ese cálculo al abrir y tras cada edición: usa el servicio
+  canónico, maneja jerarquía anidada (solo hojas suman, sin doble conteo) y precisión de
+pantalla; **un importe hoja ausente o no interpretable falla explícitamente con la fila
+identificada** (`ImporteVisibleDeConcepto`): nunca se sustituye por cero en silencio; la
+interpretación se cubre con pruebas en es-ES y es-MX (paso 4e del selfcheck). Es **solo
+visual** (no toca entidades ni la base; la persistencia de totales sigue siendo la del
+comando canónico). Verificación repetible: pasos 4d/4e/7b del
+  pantalla; es **solo visual** (no toca entidades ni la base; la persistencia de totales
+  sigue siendo la del comando canónico). Verificación repetible: pasos 4d y 7b del
+  selfcheck (5 agrupadores en 2 niveles en el fixture, igualdad exacta al abrir y tras
+  editar) y en la GUI (UIA-ValidacionGrilla.ps1): tras editar una hoja, el Importe visible
+  de OBRA cambia y equivale exactamente a la suma de los conceptos visibles.- El texto editado se captura **dentro del evento** `CellEditEnding` y el refresco de la
   grilla se agenda con prioridad `Background`: leerlo más tarde devuelve `null` (Avalonia
   retira/recicla el TextBox) y reconstruir el `ItemsSource` durante el pipeline de commit
   del control dejaba un editor huérfano que bloqueaba F2/teclear. Ambos defectos se

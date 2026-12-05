@@ -2,6 +2,7 @@
 using SOPRO.Application.Contracts;
 using SOPRO.Application.Models.Presupuesto;
 using SOPRO.Application.Services;
+using SOPRO.Core.Entities;
 
 namespace Sopro.DesktopPoc
 {
@@ -213,6 +214,12 @@ namespace Sopro.DesktopPoc
                     : $"FALLO: casos desviados: {string.Join(", ", fallos)}";
             });
 
+            Step(ref passed, "4d. Totales visuales de agrupadores al abrir (CalculateAggregatorTotals sobre importes visibles)", () =>
+                VerificarTotalesVisuales(controller));
+
+            Step(ref passed, "4e. Interpretación de importes visibles: fallo explícito y culturas es-ES/es-MX", () =>
+                VerificarInterpretacionImportes());
+
             Step(ref passed, "5. Edición de cantidad con ExecuteQuantityEditCommand (ADR-0001)", () =>
             {
                 var row = controller.LoadRows().First(r => r.Clave == editedRowClave);
@@ -241,6 +248,9 @@ namespace Sopro.DesktopPoc
                 var row = controller.LoadRows().First(r => r.Clave == editedRowClave);
                 return $"Cantidad visible: {row.Cantidad} | Descripción visible: {row.Descripcion}";
             });
+
+            Step(ref passed, "7b. Totales visuales de agrupadores tras la edición (múltiples niveles)", () =>
+                VerificarTotalesVisuales(controller));
 
             Step(ref passed, "8. Cerrar sesión (liberación de contexto y candado)", () =>
             {
@@ -327,6 +337,126 @@ namespace Sopro.DesktopPoc
             var output = process.StandardOutput.ReadToEnd().Trim();
             process.WaitForExit(60_000);
             return (process.ExitCode, output);
+        }
+
+        private static string VerificarTotalesVisuales(PocProjectController controller)
+        {
+            var filas = controller.LoadRows();
+            var snapshot = new List<BudgetHierarchyRow>();
+            for (var i = 0; i < filas.Count; i++)
+            {
+                var esConcepto = string.Equals(filas[i].Tipo, "Concepto", StringComparison.OrdinalIgnoreCase);
+                snapshot.Add(new BudgetHierarchyRow
+                {
+                    RowIndex = i,
+                    Tipo = esConcepto ? "Concepto" : filas[i].Tipo,
+                    Importe = esConcepto ? ParseImporteVisible(filas[i].Importe) : 0m,
+                    HasContent = true,
+                    IsConcept = esConcepto
+                });
+            }
+
+            var totales = BudgetHierarchyService.CalculateAggregatorTotals(snapshot);
+            var niveles = new SortedSet<string>();
+            var fallos = new List<string>();
+            foreach (var par in totales)
+            {
+                var filaAgrupador = filas[par.Key];
+                var importeMostrado = ParseImporteVisible(filaAgrupador.Importe);
+                niveles.Add(filaAgrupador.Tipo);
+                if (importeMostrado != par.Value)
+                {
+                    fallos.Add($"{filaAgrupador.Tipo} \"{filaAgrupador.Clave}\": "
+                        + $"visible={filaAgrupador.Importe} esperado={par.Value}");
+                }
+            }
+
+            return fallos.Count == 0
+                ? $"{totales.Count} agrupadores en {niveles.Count} niveles "
+                + $"({string.Join(", ", niveles)}): importe visible = suma jerárquica exacta de conceptos visibles"
+                : $"FALLO: {string.Join("; ", fallos)}";
+        }
+
+        private static decimal ParseImporteVisible(string texto)
+            => decimal.TryParse(texto, NumberStyles.Currency, CultureInfo.CurrentCulture, out var valor)
+                ? valor
+                : 0m;
+
+        private static string VerificarInterpretacionImportes()
+        {
+            var fallos = new List<string>();
+
+            // 1) Importe interpretable: el mismo texto se lee exacto en es-ES y es-MX
+            //    cuando se usa la cultura que lo formateó (el parseo es el inverso
+            //    del formato de pantalla; sin ambigüedad entre culturas).
+            foreach (var nombre in new[] { "es-ES", "es-MX" })
+            {
+                var cultura = CultureInfo.GetCultureInfo(nombre);
+                var texto = 1234.56m.ToString("C2", cultura);
+                var display = new BudgetGridRowDisplay
+                {
+                    Concepto = new ConceptoPresupuesto { Clave = "T", Descripcion = "prueba de cultura" },
+                    ValuesByInternalName = new Dictionary<string, object?> { ["Importe"] = texto }
+                };
+
+                try
+                {
+                    var leido = PocProjectController.ImporteVisibleDeConcepto(display, cultura);
+                    if (leido != 1234.56m)
+                    {
+                        fallos.Add($"{nombre}: leído {leido} de \"{texto}\" (esperado 1234.56)");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    fallos.Add($"{nombre}: \"{texto}\" rechazado indebidamente ({ex.Message})");
+                }
+            }
+
+            // 2) Importe no interpretable: fallo explícito con la fila identificada.
+            var displayBasura = new BudgetGridRowDisplay
+            {
+                Concepto = new ConceptoPresupuesto { Clave = "X", Descripcion = "prueba de fallo" },
+                ValuesByInternalName = new Dictionary<string, object?> { ["Importe"] = "no-es-un-importe" }
+            };
+            try
+            {
+                PocProjectController.ImporteVisibleDeConcepto(displayBasura);
+                fallos.Add("texto ilegible no lanzó la excepción esperada");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("\"X\""))
+            {
+                // Esperado: la fila queda identificada en el mensaje.
+            }
+            catch (Exception ex)
+            {
+                fallos.Add($"texto ilegible lanzó una excepción inesperada: {ex.GetType().Name}");
+            }
+
+            // 3) Importe ausente: también fallo explícito, nunca cero silencioso.
+            var displayVacio = new BudgetGridRowDisplay
+            {
+                Concepto = new ConceptoPresupuesto { Clave = "V", Descripcion = "prueba de ausente" },
+                ValuesByInternalName = new Dictionary<string, object?>()
+            };
+            try
+            {
+                PocProjectController.ImporteVisibleDeConcepto(displayVacio);
+                fallos.Add("importe ausente no lanzó la excepción esperada");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("(ausente)"))
+            {
+                // Esperado: la ausencia queda identificada en el mensaje.
+            }
+            catch (Exception ex)
+            {
+                fallos.Add($"importe ausente lanzó una excepción inesperada: {ex.GetType().Name}");
+            }
+
+            return fallos.Count == 0
+                ? "es-ES y es-MX interpretan el importe formateado en su cultura; texto ilegible "
+                + "y ausente fallan explícitamente con la fila identificada (nunca cero silencioso)"
+                : $"FALLO: {string.Join("; ", fallos)}";
         }
 
         private static void Step(

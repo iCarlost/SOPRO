@@ -50,6 +50,38 @@ function Linea-Fila($salida, $clave) {
     return ($salida | Where-Object { $_ -match "clave=$clave;" }) -join ' '
 }
 
+function Importe-UltimaColumna($v, $textoFila) {
+    foreach ($e in $v.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
+        $tipo = $e.Current.ControlType.ProgrammaticName
+        if ($tipo -ne "ControlType.DataGrid" -and $tipo -ne "ControlType.Table") { continue }
+        $filas = $e.FindAll([System.Windows.Automation.TreeScope]::Children, [System.Windows.Automation.Condition]::TrueCondition)
+        foreach ($fila in $filas) {
+            $textosFila = $fila.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)
+            $contieneFila = $false
+            foreach ($t in $textosFila) {
+                if ($t.Current.ControlType.ProgrammaticName -eq "ControlType.Text" -and $t.Current.Name -eq $textoFila) { $contieneFila = $true; break }
+            }
+            if (-not $contieneFila) { continue }
+            $celdas = @()
+            foreach ($t in $textosFila) {
+                if ($t.Current.ControlType.ProgrammaticName -eq "ControlType.Text") {
+                    $ancestro = $t
+                    while ($null -ne $ancestro -and $ancestro.Current.ClassName -ne "DataGridCell") { $ancestro = [System.Windows.Automation.TreeWalker]::ControlViewWalker.GetParent($ancestro) }
+                    if ($null -ne $ancestro) { $celdas += @{ Rect = $ancestro.Current.BoundingRectangle; Nombre = $t.Current.Name } }
+                }
+            }
+            if ($celdas.Count -eq 0) { return $null }
+            $ultima = $celdas | Sort-Object { $_.Rect.X } | Select-Object -Last 1
+            return $ultima.Nombre
+        }
+    }
+    return $null
+}
+
+function Parsear-Importe($texto) {
+    return [decimal]::Parse($texto, [System.Globalization.NumberStyles]::Currency, [System.Globalization.CultureInfo]::CurrentCulture)
+}
+
 function Celda-DeFila($v, $textoFila, $textoCelda) {
     foreach ($e in $v.FindAll([System.Windows.Automation.TreeScope]::Descendants, [System.Windows.Automation.Condition]::TrueCondition)) {
         $tipo = $e.Current.ControlType.ProgrammaticName
@@ -125,6 +157,9 @@ $l2inicial = Linea-Fila $inicial 2
 if ($l2inicial -notmatch "cantidad=2\.0") { Write-Host "FALLO: estado inicial inesperado de fila 2"; Stop-Process -Id $p.Id -Force; exit 1 }
 $unidadOriginal = if ($l2inicial -match "unidad=([^;]+);") { $Matches[1] } else { "" }
 Write-Host "Unidad original de fila 2: '$unidadOriginal'"
+$obraAntes = Importe-UltimaColumna $ventana "OBRA: REPAVIMENTACION SINTETICA DEMO"
+Write-Host "Importe visible del agrupador OBRA (antes de editar): $obraAntes"
+if ($null -eq $obraAntes -or $obraAntes -eq "") { Write-Host "FALLO: no se vio el importe de OBRA"; Stop-Process -Id $p.Id -Force; exit 1 }
 
 $wshell.AppActivate($p.Id) | Out-Null
 Start-Sleep -Milliseconds 800
@@ -150,6 +185,20 @@ $despues = (& $exe --verificar-cantidad $copia.FullName)
 $l2 = Linea-Fila $despues 2
 Write-Host "Fila 2 tras doble clic + 25 + Enter: $l2"
 if ($l2 -match "clave=2; cantidad=25") { Write-Host "[ OK ] Doble clic + Enter persistio" } else { Write-Host "[FAIL] $l2" }
+
+# --- 2b) Total visual del agrupador OBRA tras editar una hoja ---
+$obraDespues = Importe-UltimaColumna $ventana "OBRA: REPAVIMENTACION SINTETICA DEMO"
+Write-Host "Importe visible de OBRA tras la edicion: $obraDespues (antes: $obraAntes)"
+if ($obraDespues -eq $obraAntes) { Write-Host "[FAIL] El importe de OBRA no se recalclo tras editar la hoja" }
+else {
+    $sumaConceptos = [decimal]0
+    for ($k = 1; $k -le 6; $k++) {
+        $textoImporte = Importe-UltimaColumna $ventana "CONCEPTO SINTETICO C-$k"
+        if ($null -ne $textoImporte) { $sumaConceptos += Parsear-Importe $textoImporte }
+    }
+    Write-Host "Suma visible de conceptos 1..6: $sumaConceptos"
+    if ($sumaConceptos -eq (Parsear-Importe $obraDespues)) { Write-Host "[ OK ] Importe de OBRA = suma jerarquica exacta de conceptos visibles" } else { Write-Host "[FAIL] OBRA ($obraDespues) != suma ($sumaConceptos)" }
+}
 
 # --- 3) F2 sobre la celda actual: editar 26 y Enter ---
 $pCantidad = Celda-DeFila $ventana "CONCEPTO SINTETICO C-2" "25.0000"

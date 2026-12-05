@@ -247,10 +247,79 @@ namespace Sopro.DesktopPoc
             var proyecto = context.Proyectos.FirstOrDefault()
                 ?? throw new InvalidOperationException("La copia no contiene un proyecto válido.");
             var state = BudgetLoadService.BuildLoadState(context, proyecto);
+            AplicarTotalesVisualesAgrupadores(state, new MotorCalculoSopro(proyecto));
 
             return state.RowDisplays
                 .Select(d => new PocBudgetRow(d))
                 .ToList();
+        }
+
+        /// <summary>
+        /// Paridad visual con la versión estable: BudgetLoadService presenta el
+        /// CostoDirectoTotal persistido de los agrupadores, mientras WinForms
+        /// recalcula las sumas visibles al cargar con
+        /// BudgetHierarchyService.CalculateAggregatorTotals sobre los importes
+        /// visibles de los conceptos hoja (RecalcularTodosLosTotales con
+        /// sincronizarEntidades: false). Aquí se replica ese cálculo de pantalla:
+        /// usa el servicio canónico y la precisión del proyecto, solo modifica el
+        /// diccionario de visualización del estado cargado y NUNCA toca entidades
+        /// ni la base; los importes hoja son los mismos que muestra la grilla.
+        /// </summary>
+        private static void AplicarTotalesVisualesAgrupadores(BudgetGridLoadState state, MotorCalculoSopro motor)
+        {
+            var filas = new List<BudgetHierarchyRow>();
+            for (var i = 0; i < state.RowDisplays.Count; i++)
+            {
+                var display = state.RowDisplays[i];
+                var esConcepto = !display.Concepto.EsAgrupador;
+                var tipoTexto = display.ValuesByInternalName.TryGetValue("Tipo", out var tipo)
+                    ? tipo?.ToString() ?? string.Empty
+                    : string.Empty;
+
+                filas.Add(new BudgetHierarchyRow
+                {
+                    RowIndex = i,
+                    Tipo = esConcepto ? "Concepto" : tipoTexto,
+                    Importe = esConcepto ? ImporteVisibleDeConcepto(display) : 0m,
+                    HasContent = true,
+                    IsConcept = esConcepto
+                });
+            }
+
+            var totales = BudgetHierarchyService.CalculateAggregatorTotals(filas);
+            foreach (var par in totales)
+            {
+                state.RowDisplays[par.Key].ValuesByInternalName["Importe"] = motor.FormatImporte(par.Value);
+            }
+        }
+
+        /// <summary>
+        /// Interpreta el importe visible de un concepto hoja con la cultura en que
+        /// la grilla lo formateó (motor.FormatImporte usa CurrentCulture; el parseo
+        /// es el inverso exacto de ese formato). Un importe ausente o no
+        /// interpretable falla explícitamente con la fila identificada: la suma de
+        /// agrupadores NUNCA sustituye un valor ilegible por cero en silencio.
+        /// </summary>
+        internal static decimal ImporteVisibleDeConcepto(
+            BudgetGridRowDisplay display,
+            CultureInfo? cultura = null)
+        {
+            var formato = cultura ?? CultureInfo.CurrentCulture;
+            var texto = display.ValuesByInternalName.TryGetValue("Importe", out var valor)
+                ? valor?.ToString()
+                : null;
+
+            if (string.IsNullOrWhiteSpace(texto)
+                || !decimal.TryParse(texto, NumberStyles.Currency, formato, out var importe))
+            {
+                throw new InvalidOperationException(
+                    "No se pudo interpretar el importe visible del concepto "
+                    + $"\"{display.Concepto.Clave}\" ({display.Concepto.Descripcion}) con la cultura "
+                    + $"{formato.Name}: \"{texto ?? "(ausente)"}\". La suma visual de agrupadores no "
+                    + "sustituye un importe ilegible por cero; revise la carga de la grilla.");
+            }
+
+            return importe;
         }
 
         public PocEditResult EditQuantity(PocBudgetRow row, decimal proposedQuantity)
