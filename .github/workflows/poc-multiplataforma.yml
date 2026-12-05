@@ -6,7 +6,11 @@ name: SOPRO PoC multiplataforma
 #
 # Qué comprueba: que la PoC restaura, compila y ejecuta su ciclo
 # duplicar -> abrir -> editar -> cerrar -> reabrir en Windows, Linux y macOS,
-# con es-ES y es-MX, usando un workspace temporal aislado por runner.
+# con es-ES y es-MX, usando un workspace temporal aislado por runner. Además
+# ejecuta las sondas del candado vigente (--probar-candado-actual) y de
+# duplicación con la fuente abierta (--probar-duplicacion-abierta), ambas sin
+# interfaz, y las pruebas enfocadas de SOPRO.Tests sobre el candado y la
+# duplicación (WorkspaceLockTests, ProjectDuplicationServiceTests, etc.).
 #
 # Qué NO comprueba: la interfaz visual, la edición inline de la grilla, ni la
 # ausencia de la carrera del candado entre procesos. El paso 3b del selfcheck
@@ -45,6 +49,7 @@ jobs:
       DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "true"
       POC_PROJECT: SOPRO.Desktop.Poc/SOPRO.Desktop.Poc.csproj
       POC_FIXTURE: SOPRO.Tests/TestData/proyecto-sintetico-vial-demo.db
+      TEST_PROJECT: SOPRO.Tests/SOPRO.Tests.csproj
 
     steps:
       - name: Checkout
@@ -182,6 +187,86 @@ jobs:
             }
           }
 
+      # Sonda canónica del diseño vigente de #282, entre procesos reales y sin
+      # interfaz. No acepta --origen: localiza el fixture desde el binario y lo
+      # copia a <workspace>/origen-trabajo antes de duplicar. Por eso aquí solo
+      # se pasa un --workspace único; nunca se apunta al fixture rastreado, de
+      # modo que no pueden quedar sidecars junto al archivo versionado.
+      - name: Current-design lock probe (interprocess, no UI)
+        id: lock_actual
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "poc-multiplataforma-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $ws = Join-Path $root 'lock-actual'
+          if (Test-Path -LiteralPath $ws) { Remove-Item -LiteralPath $ws -Recurse -Force }
+          New-Item -ItemType Directory -Path $ws -Force | Out-Null
+
+          try {
+            & $env:POC_EXE --probar-candado-actual --workspace $ws
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { throw "La sonda del candado actual terminó con código $code." }
+          }
+          finally {
+            if (Test-Path -LiteralPath $ws) {
+              Remove-Item -LiteralPath $ws -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      # Sonda de duplicación con la fuente abierta en procesos reales, sin
+      # interfaz. Acepta --origen: se le pasa una copia del fixture dentro de
+      # RUNNER_TEMP para que ni la sonda ni la duplicación toquen el archivo
+      # versionado. La sonda mantiene conexiones SQLite y transacciones activas;
+      # solo verifica rechazo/readquisición, no abre ventanas ni simula entrada.
+      - name: Open-source duplication probe (no UI)
+        id: duplicacion_abierta
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "poc-multiplataforma-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $ws = Join-Path $root 'duplicacion-abierta'
+          $origen = Join-Path $ws 'origen'
+          if (Test-Path -LiteralPath $ws) { Remove-Item -LiteralPath $ws -Recurse -Force }
+          New-Item -ItemType Directory -Path $origen -Force | Out-Null
+          $origenCopia = Join-Path $origen 'proyecto-sintetico-vial-demo.db'
+          Copy-Item -LiteralPath $env:POC_FIXTURE_PATH -Destination $origenCopia
+
+          try {
+            & $env:POC_EXE --probar-duplicacion-abierta --origen $origenCopia --workspace $ws
+            $code = $LASTEXITCODE
+            if ($code -ne 0) { throw "La sonda de duplicación con fuente abierta terminó con código $code." }
+          }
+          finally {
+            if (Test-Path -LiteralPath $ws) {
+              Remove-Item -LiteralPath $ws -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
+      # Pruebas enfocadas del núcleo que sostienen las sondas anteriores: la
+      # suite completa ya se ejecuta en ci.yml; aquí solo el candado y la
+      # duplicación en cada sistema operativo. No requieren interfaz.
+      - name: Restore focused tests
+        run: dotnet restore "${{ env.TEST_PROJECT }}" --nologo
+
+      - name: Build focused tests
+        run: dotnet build "${{ env.TEST_PROJECT }}" --configuration Release --no-restore --nologo
+
+      - name: Run focused workspace and duplication tests
+        id: focused_tests
+        continue-on-error: true
+        timeout-minutes: 15
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $filter = 'FullyQualifiedName~WorkspaceLockTests|FullyQualifiedName~ProjectDuplicationServiceTests|FullyQualifiedName~ProjectLifecyclePreflightTests|FullyQualifiedName~ProjectWorkspaceServiceTests'
+          dotnet test "$env:TEST_PROJECT" --configuration Release --no-build --no-restore --nologo --filter $filter
+          $code = $LASTEXITCODE
+          if ($code -ne 0) { throw "Las pruebas enfocadas de candado y duplicación terminaron con código $code." }
+
       - name: Assert repository stayed clean
         if: always()
         shell: pwsh
@@ -202,12 +287,18 @@ jobs:
           HEADLESS_OUTCOME: ${{ steps.headless.outcome }}
           SELFCHECK_ES_ES_OUTCOME: ${{ steps.selfcheck_es_es.outcome }}
           SELFCHECK_ES_MX_OUTCOME: ${{ steps.selfcheck_es_mx.outcome }}
+          LOCK_ACTUAL_OUTCOME: ${{ steps.lock_actual.outcome }}
+          DUPLICACION_ABIERTA_OUTCOME: ${{ steps.duplicacion_abierta.outcome }}
+          FOCUSED_TESTS_OUTCOME: ${{ steps.focused_tests.outcome }}
         run: |
           $ErrorActionPreference = 'Stop'
           $rows = @(
             [pscustomobject]@{ Check = 'Selfcheck es-ES'; Outcome = $env:SELFCHECK_ES_ES_OUTCOME },
             [pscustomobject]@{ Check = 'Selfcheck es-MX'; Outcome = $env:SELFCHECK_ES_MX_OUTCOME },
-            [pscustomobject]@{ Check = 'Headless framework interaction'; Outcome = $env:HEADLESS_OUTCOME }
+            [pscustomobject]@{ Check = 'Headless framework interaction'; Outcome = $env:HEADLESS_OUTCOME },
+            [pscustomobject]@{ Check = 'Current-design lock probe'; Outcome = $env:LOCK_ACTUAL_OUTCOME },
+            [pscustomobject]@{ Check = 'Open-source duplication probe'; Outcome = $env:DUPLICACION_ABIERTA_OUTCOME },
+            [pscustomobject]@{ Check = 'Focused workspace/duplication tests'; Outcome = $env:FOCUSED_TESTS_OUTCOME }
           )
           $rows | Format-Table -AutoSize | Out-String | Write-Host
 
