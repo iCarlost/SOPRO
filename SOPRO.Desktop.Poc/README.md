@@ -39,6 +39,88 @@ SOPRO.Desktop.Poc.exe --verificar-cantidad <ruta-de-la-copia>
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build
 ```
 
+## Sondas diagnósticas de bloqueo y duplicación
+
+Dos sondas independientes (no forman parte del selfcheck y no cambian su veredicto)
+investigan el riesgo del candado en Unix. **No modifican el núcleo y no deben leerse como
+una corrección**: cada una reporta lo observado en el sistema operativo donde se ejecuta.
+
+- `--probar-carrera-candado`: reproduce de forma determinista el interleaving
+  **liberar → borrar** del `WorkspaceLock` con actores en procesos separados.
+  - Escena 1 (determinista): el titular usa el mismo `FileStream`
+    (`OpenOrCreate`/`ReadWrite`/`FileShare.None`) que `WorkspaceLock.Acquire` y ejecuta
+    por separado las dos operaciones de `Dispose` —cerrar el handle y borrar el `.lock`—
+    con un handshake entre ambas. El retador y el intruso usan `WorkspaceLock.Acquire`
+    real.
+  - Escena 2 (control): `Dispose` literal completo. No hay punto observable entre sus
+    dos operaciones, así que no puede fijar la carrera; solo verifica el bloqueo básico
+    y el traspaso normal.
+- `--probar-duplicacion-abierta`: intenta duplicar con la fuente abierta en **otro
+  proceso** y, en sentido inverso, con la **sesión en este proceso** y el duplicador en
+  otro. En ambos casos mantiene una conexión SQLite realmente abierta y una transacción
+  de escritura sin confirmar. El fixture se copia **solo** a un workspace temporal y se
+  hashea el original antes/después.
+
+```powershell
+# Windows (desde la raíz del repo; compilar antes con el comando de arriba)
+SOPRO.Desktop.Poc\bin\Release\net10.0\SOPRO.Desktop.Poc.exe `
+  --probar-carrera-candado --workspace "$env:TEMP\sopro-poc-carrera"
+SOPRO.Desktop.Poc\bin\Release\net10.0\SOPRO.Desktop.Poc.exe `
+  --probar-duplicacion-abierta --workspace "$env:TEMP\sopro-poc-duplicacion"
+
+# Variante con `dotnet run` (equivale a lo anterior)
+dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- `
+  --probar-carrera-candado --workspace "$env:TEMP\sopro-poc-carrera"
+```
+
+```bash
+# Linux/macOS (desde la raíz del repo). El SDK debe satisfacer global.json (10.0.400).
+dotnet restore SOPRO.Desktop.Poc/SOPRO.Desktop.Poc.csproj
+dotnet build SOPRO.Desktop.Poc/SOPRO.Desktop.Poc.csproj -c Release --no-restore
+
+dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- \
+  --probar-carrera-candado --workspace /tmp/sopro-poc-carrera
+echo "salida carrera: $?"
+
+dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- \
+  --probar-duplicacion-abierta --workspace /tmp/sopro-poc-duplicacion
+echo "salida duplicación: $?"
+```
+
+Si la detección automática del fixture falla (por ejemplo, al ejecutar fuera del árbol del
+repo), agregar `--origen /ruta/a/SOPRO.Tests/TestData/proyecto-sintetico-vial-demo.db`.
+Sin `--workspace` la sonda crea una carpeta propia bajo el temporal del sistema y la
+elimina al terminar; con `--workspace` crea una subcarpeta única y **no borra nada del
+usuario**. Nunca usa `%USERPROFILE%\Documents\SOPRO` ni escribe junto al fixture
+versionado. `--conservar-workspace` conserva la carpeta temporal propia para inspección.
+
+Códigos de salida:
+
+| Sonda | 0 | 2 | 3 |
+| --- | --- | --- | --- |
+| `--probar-carrera-candado` | sin carrera observada en ese SO/interleaving | carrera reproducida (o bloqueo básico no rechazado) | instrumentación incompleta |
+| `--probar-duplicacion-abierta` | duplicación rechazada en ambas escenas | instantánea exclusiva no impuesta (publicó o avanzó a otra validación) | instrumentación incompleta |
+
+Resultado observado en **Windows 10.0.26300 (x64), .NET 10.0.15** (corrida del 2026-12-05):
+
+- Carrera: escena 1 → el borrado del titular falló con `IOException`, el `.lock` siguió
+  existiendo y el intruso fue rechazado; escena 2 → bloqueo básico rechazado y traspaso
+  normal. **Salida 0 (sin carrera observada)**.
+- Duplicación: ambas escenas rechazadas con `InvalidOperationException`
+  ("No se pudo bloquear exclusivamente un archivo del proyecto de origen…").
+  **Salida 0**.
+- Fixture original: hash SHA-256 igual antes/después y sin sidecars nuevos.
+
+Estos resultados son de Windows y **no se extrapolan**: en Linux/macOS el mismo binario
+debe ejecutarse y reportar su propio código de salida. El diseño del `WorkspaceLock` no
+se tocó. La hipótesis del riesgo en Unix se apoya en comportamiento documentado del
+runtime, no en una corrida local: `FileShare.None` se emula con `flock` advisory
+(solo coordina con otros procesos .NET) y `File.Delete`/`File.Move` no respetan ese
+`flock` (dotnet/runtime#52700); SQLite usa su propio mecanismo de locking. Por eso la
+sonda espera, en Unix, que el borrado del `.lock` se complete y que un tercer proceso
+adquiera un segundo candado, y que la duplicación en caliente no sea rechazada. Eso es
+un hallazgo a confirmar por corrida; no una corrección.
+
 ## Qué verifica el selfcheck
 
 1. Hash SHA-256 del original antes/después del ciclo (intacto, sin sidecars).
@@ -122,10 +204,14 @@ comando canónico). Verificación repetible: pasos 4d/4e/7b del
   activa, el selfcheck falla en ese sistema en lugar de reportar OK. Su resultado todavía
   no se ha ejecutado en Linux/macOS, así que el comportamiento del candado allí es
   desconocido, no "probado" ni "descartado". Limitación adicional conocida del diseño de
-  `WorkspaceLock` (no reproducida aquí): el candado es el handle y el archivo `.lock` se
-  borra después de liberarlo, lo que deja una ventana de carrera entre instancias
-  cooperativas sobre archivos locales; aplica al workspace local y no hay validación de
-  escenarios de red ni de varias máquinas.
+  `WorkspaceLock`: el candado es el handle y el archivo `.lock` se borra después de
+  liberarlo, lo que deja una ventana de carrera entre instancias cooperativas sobre
+  archivos locales. La sonda `--probar-carrera-candado` reproduce esa ventana de forma
+  determinista por sistema operativo (en Windows no se reprodujo; Linux/macOS queda
+  pendiente de corrida) y `--probar-duplicacion-abierta` verifica si la instantánea
+  exclusiva de la duplicación se impone con la fuente abierta. Ninguna de las dos corrige
+  el núcleo; aplica al workspace local y no hay validación de escenarios de red ni de
+  varias máquinas.
 - **Vaivén de cultura en la escritura de cantidad: corregido en el núcleo (a8ab2a1/#281).**
   Antes, `StageQuantityEdit` serializaba el decimal con cultura invariante y
   `HandleQuantityCellChange` lo reparseaba con la cultura actual, corrompiendo 1,5 → 15 en

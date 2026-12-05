@@ -13,6 +13,26 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args.Any(a => a.Equals("--probar-carrera-candado", StringComparison.OrdinalIgnoreCase)))
+        {
+            return LockRaceProbe.RunParent(args);
+        }
+
+        if (args.Any(a => a.Equals("--actor-candado", StringComparison.OrdinalIgnoreCase)))
+        {
+            return LockRaceProbe.RunActor(args);
+        }
+
+        if (args.Any(a => a.Equals("--probar-duplicacion-abierta", StringComparison.OrdinalIgnoreCase)))
+        {
+            return OpenSourceDuplicationProbe.RunParent(args);
+        }
+
+        if (args.Any(a => a.Equals("--actor-duplicacion", StringComparison.OrdinalIgnoreCase)))
+        {
+            return OpenSourceDuplicationProbe.RunActor(args);
+        }
+
         if (TryGetOption(args, "--probar-bloqueo", out var rutaBloqueo))
         {
             return LockProbe.Run(rutaBloqueo);
