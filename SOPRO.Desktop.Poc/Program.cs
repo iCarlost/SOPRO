@@ -1,0 +1,43 @@
+﻿using System.Linq;
+using Avalonia;
+using Sopro.DesktopPoc;
+
+internal static class Program
+{
+    public static AppBuilder BuildAvaloniaApp()
+        => AppBuilder.Configure<App>()
+            .UsePlatformDetect()
+            .WithInterFont()
+            .LogToTrace();
+
+    [STAThread]
+    public static int Main(string[] args)
+    {
+        if (TryGetOption(args, "--probar-bloqueo", out var rutaBloqueo))
+        {
+            return LockProbe.Run(rutaBloqueo);
+        }
+
+        if (args.Any(a => a.Equals("--selfcheck", StringComparison.OrdinalIgnoreCase)))
+        {
+            return SelfCheckRunner.Run(args);
+        }
+
+        return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
+
+    private static bool TryGetOption(string[] args, string optionName, out string value)
+    {
+        for (var i = 0; i < args.Length - 1; i++)
+        {
+            if (args[i].Equals(optionName, StringComparison.OrdinalIgnoreCase))
+            {
+                value = args[i + 1];
+                return true;
+            }
+        }
+
+        value = string.Empty;
+        return false;
+    }
+}

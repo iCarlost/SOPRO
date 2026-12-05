@@ -1,0 +1,101 @@
+﻿<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        x:Class="Sopro.DesktopPoc.MainWindow"
+        Title="SOPRO — PoC escritorio multiplataforma (ADR-0003)"
+        Width="1180" Height="760"
+        Background="{StaticResource PocSurfaceBrush}">
+
+  <Grid RowDefinitions="Auto,Auto,*,Auto" Margin="0,0,0,12">
+
+    <Border Background="{StaticResource PocHeaderBrush}" Padding="20,14">
+      <StackPanel>
+        <TextBlock Classes="poc-title" Foreground="White" FontSize="20"
+                   Text="SOPRO — Prueba de concepto de escritorio multiplataforma" />
+        <TextBlock Foreground="#A8C3B6" FontSize="12" Margin="0,4,0,0"
+                   Text="Duplica un proyecto de prueba, lo abre con el ciclo de vida existente y edita su presupuesto sin tocar el original. Elaborado para el ADR 0003; sin afirmaciones multiplataforma hasta probarlo en los tres sistemas." />
+      </StackPanel>
+    </Border>
+
+    <Border Grid.Row="1" Classes="poc-panel" Margin="16,12,16,0">
+      <StackPanel Spacing="10">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="8">
+          <TextBox Name="TxtOrigen" Watermark="Ruta del proyecto de prueba (.soproproj / .db)"
+                   VerticalContentAlignment="Center" />
+          <Button Grid.Column="1" Name="BtnElegirOrigen" Content="Elegir…" Padding="12,8" />
+          <Button Grid.Column="2" Name="BtnPreparar" Classes="poc-primary" Content="Preparar copia y abrir" />
+          <Button Grid.Column="3" Name="BtnCerrar" Content="Cerrar sesión" IsEnabled="False" Padding="12,8" />
+          <Button Grid.Column="4" Name="BtnReabrir" Content="Reabrir copia" IsEnabled="False" Padding="12,8" />
+          <Button Grid.Column="5" Name="BtnVerificarBloqueo" Content="Verificar candado (mismo proceso)" IsEnabled="False" Padding="12,8" ToolTip.Tip="Intenta una segunda apertura en este mismo proceso. La prueba entre procesos real es la sonda --probar-bloqueo del selfcheck." />
+        </Grid>
+
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="16">
+          <StackPanel Grid.Column="0" Spacing="3">
+            <TextBlock Classes="poc-caption" Text="ORIGINAL (solo lectura; nunca se abre)" />
+            <TextBlock Name="TxtHashOrigen" Text="—" FontSize="11.5" TextWrapping="Wrap" />
+          </StackPanel>
+          <StackPanel Grid.Column="1" Spacing="3">
+            <TextBlock Classes="poc-caption" Text="COPIA EN EL WORKSPACE (Proyectos)" />
+            <TextBlock Name="TxtCopia" Text="—" FontSize="11.5" TextWrapping="Wrap" />
+          </StackPanel>
+        </Grid>
+
+        <StackPanel Name="PanelInfo" Spacing="3" IsVisible="False">
+          <TextBlock Name="TxtInfoProyecto" FontSize="12.5" TextWrapping="Wrap" />
+          <TextBlock Name="TxtInfoGrilla" FontSize="12.5" TextWrapping="Wrap" />
+        </StackPanel>
+      </StackPanel>
+    </Border>
+
+    <Grid Grid.Row="2" Margin="16,12,16,0" ColumnDefinitions="*,300" ColumnSpacing="12">
+      <Border Classes="poc-panel" Padding="0">
+        <Grid RowDefinitions="Auto,*">
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="14,12,14,4">
+            <TextBlock Classes="poc-title" FontSize="15" Text="Presupuesto de la copia" />
+            <TextBlock Classes="poc-caption" VerticalAlignment="Bottom"
+                       Text="Cantidad y Descripción son editables (ruta ADR-0001); la visualización usa los valores canónicos de BudgetLoadService. El pegado está deshabilitado en esta PoC." />
+          </StackPanel>
+          <DataGrid Grid.Row="1" Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
+                    AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"
+                    SelectionMode="Single" IsReadOnly="False" RowHeight="32">
+            <DataGrid.Columns>
+              <DataGridTextColumn Header="Clave" Width="130" IsReadOnly="True"
+                                  Binding="{Binding Clave}" />
+              <DataGridTextColumn Header="Descripción" Width="420"
+                                  Binding="{Binding Descripcion}" />
+              <DataGridTextColumn Header="Unidad" Width="80" IsReadOnly="True"
+                                  Binding="{Binding Unidad}" />
+              <DataGridTextColumn Header="Tipo" Width="90" IsReadOnly="True"
+                                  Binding="{Binding Tipo}" />
+              <DataGridTextColumn Header="Cantidad" Width="110"
+                                  Binding="{Binding Cantidad}" />
+              <DataGridTextColumn Header="P.U." Width="130" IsReadOnly="True"
+                                  Binding="{Binding PrecioUnitario}" />
+              <DataGridTextColumn Header="Importe" Width="*" IsReadOnly="True"
+                                  Binding="{Binding ImporteTotal}" />
+            </DataGrid.Columns>
+          </DataGrid>
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="1" Classes="poc-panel" Padding="0">
+        <Grid RowDefinitions="Auto,*">
+          <StackPanel Orientation="Horizontal" Spacing="10" Margin="14,12,14,4">
+            <TextBlock Classes="poc-title" FontSize="15" Text="Registro de verificación" />
+          </StackPanel>
+          <ListBox Grid.Row="1" Name="ListLog" Margin="8,4,8,8" FontFamily="Consolas,DejaVu Sans Mono,monospace"
+                   FontSize="11.5">
+            <ListBox.ItemTemplate>
+              <DataTemplate>
+                <TextBlock Text="{Binding}" TextWrapping="Wrap" />
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+    </Grid>
+
+    <TextBlock Grid.Row="3" Name="TxtPie" Margin="16,10,16,0" FontSize="11.5"
+               Foreground="{StaticResource PocMutedBrush}"
+               Text="Prototipo de exploración: no sustituye a la versión WinForms, no genera informes (GDI/reporting fuera de alcance) y no declara compatibilidad Linux/macOS sin pruebas." />
+  </Grid>
+</Window>

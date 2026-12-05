@@ -1,0 +1,362 @@
+﻿using System.Globalization;
+using System.Security.Cryptography;
+using SOPRO.Application.Contracts;
+using SOPRO.Application.Models;
+using SOPRO.Application.Models.Presupuesto;
+using SOPRO.Application.Services;
+using SOPRO.Data.Factories;
+
+namespace Sopro.DesktopPoc
+{
+    public sealed class PocEditResult
+    {
+        public PocEditResult(bool isCommitted, string status, string message)
+        {
+            IsCommitted = isCommitted;
+            Status = status;
+            Message = message;
+        }
+
+        public bool IsCommitted { get; }
+        public string Status { get; }
+        public string Message { get; }
+    }
+
+    public sealed class PocSessionSnapshot
+    {
+        public PocSessionSnapshot(
+            string copyPath,
+            string projectName,
+            string projectLocation,
+            string projectStartDate,
+            string projectIva,
+            int rowCount,
+            int editableRowCount,
+            string schemaVersion)
+        {
+            CopyPath = copyPath;
+            ProjectName = projectName;
+            ProjectLocation = projectLocation;
+            ProjectStartDate = projectStartDate;
+            ProjectIva = projectIva;
+            RowCount = rowCount;
+            EditableRowCount = editableRowCount;
+            SchemaVersion = schemaVersion;
+        }
+
+        public string CopyPath { get; }
+        public string ProjectName { get; }
+        public string ProjectLocation { get; }
+        public string ProjectStartDate { get; }
+        public string ProjectIva { get; }
+        public int RowCount { get; }
+        public int EditableRowCount { get; }
+        public string SchemaVersion { get; }
+    }
+
+    /// <summary>
+    /// Orquesta el ciclo de vida de la PoC con los servicios existentes de
+    /// Application: duplicación (copia segura), ciclo de vida de proyecto
+    /// (apertura con candado y migración) y comandos de escritura ADR-0001.
+    /// La PoC no agrega persistencia propia ni guarda mediante el contexto de sesión.
+    /// </summary>
+    public sealed class PocProjectController
+    {
+        public const string ProductVersion = "1.25.0-poc";
+        public const string FixtureTestDataFolder = "TestData";
+        public const string FixtureFileName = "proyecto-sintetico-vial-demo.db";
+
+        private readonly ProjectWorkspaceService _workspaceService;
+        private readonly ProjectDuplicationService _duplicationService;
+        private readonly ProjectLifecycleService _lifecycleService;
+        private readonly IProjectDbContextFactory _dbContextFactory = new ProjectDbContextFactory();
+
+        public PocProjectController() : this(new ProjectWorkspaceService())
+        {
+        }
+
+        public PocProjectController(ProjectWorkspaceService workspaceService)
+        {
+            _workspaceService = workspaceService;
+            _duplicationService = new ProjectDuplicationService(_workspaceService);
+            _lifecycleService = new ProjectLifecycleService(
+                _workspaceService,
+                _dbContextFactory,
+                productVersion: ProductVersion);
+        }
+
+        public ProjectSession? Session { get; private set; }
+        public string? CopyPath { get; private set; }
+        public string? SourcePath { get; private set; }
+        public bool IsSessionOpen => Session is not null;
+
+        public static string HashFileSha256(string filePath)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
+            using var stream = File.OpenRead(filePath);
+            return Convert.ToHexStringLower(SHA256.HashData(stream));
+        }
+
+        public static string FindDefaultFixturePath()
+        {
+            var directory = new DirectoryInfo(AppContext.BaseDirectory);
+            for (var i = 0; i < 8 && directory is not null; i++)
+            {
+                var candidate = Path.Combine(
+                    directory.FullName,
+                    "SOPRO.Tests",
+                    FixtureTestDataFolder,
+                    FixtureFileName);
+                if (File.Exists(candidate))
+                {
+                    return candidate;
+                }
+
+                directory = directory.Parent;
+            }
+
+            throw new FileNotFoundException(
+                $"No se encontró el proyecto sintético de prueba "
+                + $"({FixtureTestDataFolder}/{FixtureFileName}) "
+                + "a partir de " + AppContext.BaseDirectory);
+        }
+
+        public PocSessionSnapshot PrepareCopyAndOpen(string sourcePath, string copyName)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(sourcePath);
+            ArgumentException.ThrowIfNullOrWhiteSpace(copyName);
+
+            if (IsSessionOpen)
+            {
+                throw new InvalidOperationException(
+                    "Ya hay una sesión abierta; ciérrala antes de preparar otra copia.");
+            }
+
+            using var draft = _duplicationService.PrepareDuplicate(sourcePath);
+            draft.Proyecto.Nombre = copyName;
+            var publishedPath = draft.Publish(draft.Proyecto);
+
+            SourcePath = Path.GetFullPath(sourcePath);
+            try
+            {
+                Session = _lifecycleService.OpenProject(publishedPath);
+            }
+            catch
+            {
+                // Si la apertura falla, la copia recién publicada sería un archivo
+                // huérfano en el workspace: se elimina antes de propagar el error.
+                // Si ni siquiera se puede eliminar, la ruta queda expuesta en
+                // CopyPath para limpieza manual; no se oculta nada.
+                CopyPath = publishedPath;
+                try
+                {
+                    _workspaceService.DeleteProjectFile(publishedPath);
+                    CopyPath = null;
+                }
+                catch
+                {
+                    // La ruta queda en CopyPath para limpieza manual; el error
+                    // original de apertura es el que se propaga.
+                }
+
+                throw;
+            }
+
+            CopyPath = publishedPath;
+            return LoadSnapshot();
+        }
+
+        /// <summary>
+        /// Parseo de cantidad sin ambigüedad de cultura: se permiten separador
+        /// decimal, signo y espacios de la cultura actual, pero NUNCA separadores
+        /// de grupo ni exponente. Con eso "1,5" y "1.5" no pueden reinterpretarse
+        /// como magnitudes distintas en ninguna cultura: o parsea sin ambigüedad
+        /// o falla cerrado sin escribir nada. La visualización canónica incluye
+        /// separadores de grupo para valores grandes, así que esa edición inline
+        /// se rechaza con mensaje en lugar de corromperse.
+        /// </summary>
+        public static bool TryParseCantidad(string? texto, out decimal cantidad)
+        {
+            cantidad = 0m;
+            if (string.IsNullOrWhiteSpace(texto))
+            {
+                return false;
+            }
+
+            const NumberStyles estilosSinGrupo = NumberStyles.AllowLeadingWhite
+                | NumberStyles.AllowTrailingWhite
+                | NumberStyles.AllowLeadingSign
+                | NumberStyles.AllowDecimalPoint;
+
+            var grupo = CultureInfo.CurrentCulture.NumberFormat.NumberGroupSeparator;
+            if (grupo.Length > 0 && texto.Contains(grupo, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            return decimal.TryParse(texto, estilosSinGrupo, CultureInfo.CurrentCulture, out cantidad);
+        }
+
+        public PocSessionSnapshot LoadSnapshot()
+        {
+            if (Session is null)
+            {
+                throw new InvalidOperationException("No hay sesión abierta.");
+            }
+
+            using var context = _dbContextFactory.CreateReadOnly(CopyPath!);
+            var proyecto = context.Proyectos.FirstOrDefault()
+                ?? throw new InvalidOperationException("La copia no contiene un proyecto válido.");
+            var state = BudgetLoadService.BuildLoadState(context, proyecto);
+            var editableRows = state.RowDisplays
+                .Count(d => !d.Concepto.EsAgrupador && d.Concepto.MatrizId.HasValue);
+
+            var motor = new MotorCalculoSopro(proyecto);
+            return new PocSessionSnapshot(
+                CopyPath!,
+                proyecto.Nombre,
+                proyecto.Ubicacion,
+                proyecto.FechaInicio.ToString("dd/MM/yyyy", CultureInfo.CurrentCulture),
+                motor.FormatPorcentaje(proyecto.PorcentajeIVA),
+                state.RowDisplays.Count,
+                editableRows,
+                SOPRO.Application.Services.SchemaManager.VersionActual);
+        }
+
+        public IReadOnlyList<PocBudgetRow> LoadRows()
+        {
+            if (Session is null)
+            {
+                throw new InvalidOperationException("No hay sesión abierta.");
+            }
+
+            using var context = _dbContextFactory.CreateReadOnly(CopyPath!);
+            var proyecto = context.Proyectos.FirstOrDefault()
+                ?? throw new InvalidOperationException("La copia no contiene un proyecto válido.");
+            var state = BudgetLoadService.BuildLoadState(context, proyecto);
+
+            return state.RowDisplays
+                .Select(d => new PocBudgetRow(d))
+                .ToList();
+        }
+
+        public PocEditResult EditQuantity(PocBudgetRow row, decimal proposedQuantity)
+        {
+            if (Session is null)
+            {
+                throw new InvalidOperationException("No hay sesión abierta.");
+            }
+
+            var proyecto = Session.Project;
+            var command = new BudgetQuantityEditCommand(
+                proyecto.Id,
+                row.Concepto.Id,
+                BudgetProjectCalculationBase.FromProyecto(proyecto),
+                BudgetConceptQuantityBase.FromConcepto(row.Concepto),
+                proposedQuantity);
+
+            var result = BudgetPersistenceService.ExecuteQuantityEditCommand(
+                _dbContextFactory,
+                Session.DatabasePath!,
+                command);
+
+            return new PocEditResult(result.IsCommitted, result.Status.ToString(), result.Message ?? string.Empty);
+        }
+
+        public PocEditResult EditDescription(PocBudgetRow row, string proposedDescription)
+        {
+            ArgumentNullException.ThrowIfNull(row);
+            if (Session is null)
+            {
+                throw new InvalidOperationException("No hay sesión abierta.");
+            }
+
+            var proyecto = Session.Project;
+            var command = new BudgetTextEditCommand(
+                proyecto.Id,
+                row.Concepto.Id,
+                BudgetTextEditField.Descripcion,
+                expectedValue: row.Descripcion,
+                proposedValue: proposedDescription);
+
+            var result = BudgetPersistenceService.ExecuteTextEditCommand(
+                _dbContextFactory,
+                Session.DatabasePath!,
+                command);
+
+            return new PocEditResult(result.IsCommitted, result.Status.ToString(), result.Message ?? string.Empty);
+        }
+
+        /// <summary>
+        /// Sonda de candado EN ESTE MISMO PROCESO: intenta una segunda apertura de
+        /// la copia mientras la sesión retiene el candado. En Windows esto
+        /// corresponde a dos ventanas de la misma aplicación. NO es una prueba
+        /// entre procesos: en Unix la semántica de FileShare de .NET es por
+        /// proceso y esta sonda puede dar un falso negativo; la verificación
+        /// real entre procesos es el subproceso de SelfCheckRunner y su
+        /// resultado debe ejecutarse en cada sistema operativo.
+        /// Devuelve el mensaje de rechazo si ocurrió, o null si la apertura no
+        /// fue rechazada (semántica de bloqueo rota).
+        /// </summary>
+        public string? TrySecondOpenExpectingLockRejection()
+        {
+            if (Session is null)
+            {
+                throw new InvalidOperationException("No hay sesión abierta.");
+            }
+
+            try
+            {
+                using var probe = _lifecycleService.OpenProject(CopyPath!);
+                return null;
+            }
+            catch (WorkspaceLockedException ex)
+            {
+                return ex.Message;
+            }
+        }
+
+        public void CloseSession()
+        {
+            _lifecycleService.CloseProjectSession(Session);
+            Session = null;
+        }
+
+        public PocSessionSnapshot ReopenCopy()
+        {
+            if (CopyPath is null)
+            {
+                throw new InvalidOperationException("No hay copia publicada que reabrir.");
+            }
+
+            if (IsSessionOpen)
+            {
+                throw new InvalidOperationException("La sesión ya está abierta.");
+            }
+
+            Session = _lifecycleService.OpenProject(CopyPath);
+            return LoadSnapshot();
+        }
+
+        public bool DeleteCopy()
+        {
+            if (IsSessionOpen)
+            {
+                throw new InvalidOperationException("Cierra la sesión antes de eliminar la copia.");
+            }
+
+            if (CopyPath is null || !File.Exists(CopyPath))
+            {
+                return false;
+            }
+
+            var deleted = _workspaceService.DeleteProjectFile(CopyPath);
+            if (deleted)
+            {
+                CopyPath = null;
+            }
+
+            return deleted;
+        }
+    }
+}

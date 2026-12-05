@@ -1,0 +1,71 @@
+﻿<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Sopro.DesktopPoc.App"
+             RequestedThemeVariant="Light">
+
+  <Application.Resources>
+    <Color x:Key="PocAccentColor">#1B6E53</Color>
+    <SolidColorBrush x:Key="PocAccentBrush" Color="{StaticResource PocAccentColor}" />
+    <SolidColorBrush x:Key="PocHeaderBrush">#0F2A22</SolidColorBrush>
+    <SolidColorBrush x:Key="PocSurfaceBrush">#F4F7F5</SolidColorBrush>
+    <SolidColorBrush x:Key="PocPanelBrush">#FFFFFF</SolidColorBrush>
+    <SolidColorBrush x:Key="PocBorderBrush">#D7DFDA</SolidColorBrush>
+    <SolidColorBrush x:Key="PocMutedBrush">#5C6B63</SolidColorBrush>
+  </Application.Resources>
+
+  <Application.Styles>
+    <FluentTheme />
+    <StyleInclude Source="avares://Avalonia.Controls.DataGrid/Themes/Fluent.xaml" />
+
+    <Style Selector="TextBlock.poc-title">
+      <Setter Property="FontSize" Value="18" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Foreground" Value="{StaticResource PocHeaderBrush}" />
+    </Style>
+
+    <Style Selector="TextBlock.poc-caption">
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="Foreground" Value="{StaticResource PocMutedBrush}" />
+    </Style>
+
+    <Style Selector="Border.poc-panel">
+      <Setter Property="Background" Value="{StaticResource PocPanelBrush}" />
+      <Setter Property="BorderBrush" Value="{StaticResource PocBorderBrush}" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="8" />
+      <Setter Property="Padding" Value="14" />
+    </Style>
+
+    <Style Selector="Button.poc-primary">
+      <Setter Property="Background" Value="{StaticResource PocAccentBrush}" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="Padding" Value="14,8" />
+      <Setter Property="CornerRadius" Value="6" />
+      <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+
+    <Style Selector="Button.poc-primary:pointer">
+      <Setter Property="Opacity" Value="0.9" />
+    </Style>
+
+    <Style Selector="DataGrid.poc-grid">
+      <Setter Property="Background" Value="Transparent" />
+      <Setter Property="BorderThickness" Value="0" />
+      <Setter Property="HeadersVisibility" Value="Column" />
+      <Setter Property="GridLinesVisibility" Value="Horizontal" />
+      <Setter Property="RowBackground" Value="White" />
+    </Style>
+
+    <Style Selector="DataGrid.poc-grid DataGridColumnHeader">
+      <Setter Property="Background" Value="#12402F" />
+      <Setter Property="Foreground" Value="White" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Padding" Value="10,8" />
+      <Setter Property="SeparatorBrush" Value="#2C5B49" />
+    </Style>
+
+    <Style Selector="DataGridCell.poc-numeric /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="TextBlock.TextAlignment" Value="Right" />
+    </Style>
+  </Application.Styles>
+</Application>
