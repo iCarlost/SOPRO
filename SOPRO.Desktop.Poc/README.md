@@ -23,6 +23,11 @@ dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --selfcheck --wo
 # Sonda de bloqueo ENTRE PROCESOS (subproceso; lo invoca el selfcheck en el paso 3b)
 SOPRO.Desktop.Poc.exe --probar-bloqueo <ruta-de-la-copia>   # 0 = rechazada (esperado), 1 = NO rechazada, 3 = error
 
+# Sonda del diseño VIGENTE #282 (interprocesos reales): duplica desde copia temporal del
+# fixture, abre sesión en el padre y verifica con subprocesos el rechazo con sesión activa
+# y la readquisición tras cerrar. Validación canónica del candado en cada OS.
+SOPRO.Desktop.Poc.exe --probar-candado-actual --workspace <carpeta-temporal>
+
 # Sonda de interacción headless (ventana real en modo headless; NO ejercita edición inline,
 # ver limitaciones)
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-interaccion --workspace <carpeta-temporal>
@@ -157,11 +162,14 @@ un hallazgo a confirmar por corrida; no una corrección.
   es la confirmación de la celda hacia los comandos ADR-0001. Las columnas de texto
   (`DataGridTextColumn`) no garantizan edición con propiedades get-only: fue la causa del
   reporte "no se puede editar nada de la grilla".
-- **Gestos alineados con la versión estable** (verificados con `UIA-ValidacionGrilla.ps1`):
-  un clic sencillo **solo selecciona** (el DataGrid entra en edición al hacer clic sobre la
-  celda ya actual; se cancela en `BeginningEdit` cuando `ClickCount==1`), doble clic y F2
-  editan, y **teclear sobre la celda actual inicia la edición conservando el carácter**
-  (`KeySymbol` + `BeginEdit(e)`, comportamiento que Avalonia 11.3 no trae).
+- **Gestos alineados con la versión estable**: doble clic y F2 editan; un clic sencillo
+  **solo selecciona** (el DataGrid entra en edición al hacer clic sobre la celda ya
+  actual; se cancela en `BeginningEdit` cuando `ClickCount==1`); **teclear sobre la celda
+  actual inicia la edición conservando el carácter** (`KeySymbol` + `BeginEdit(e)`,
+  comportamiento que Avalonia 11.3 no trae). La automatización `UIA-ValidacionGrilla.ps1`
+  es **solo de teclado** (prohibido mover/click del mouse); los gestos de clic quedan
+  pendientes de verificación manual, mientras que F2, teclear, Esc y las flechas sí están
+  verificados de forma automatizada.
 - **Unidad editable con el mismo criterio que la cantidad**: solo filas concepto con
   matriz; en agrupadores se rechaza con mensaje y sin escritura (mismo comando canónico
   `BudgetTextEditField.Unidad`).
@@ -171,16 +179,15 @@ un hallazgo a confirmar por corrida; no una corrección.
   `BudgetHierarchyService.CalculateAggregatorTotals` sobre los importes visibles de los
   conceptos hoja. La PoC replica ese cálculo al abrir y tras cada edición: usa el servicio
   canónico, maneja jerarquía anidada (solo hojas suman, sin doble conteo) y precisión de
-pantalla; **un importe hoja ausente o no interpretable falla explícitamente con la fila
-identificada** (`ImporteVisibleDeConcepto`): nunca se sustituye por cero en silencio; la
-interpretación se cubre con pruebas en es-ES y es-MX (paso 4e del selfcheck). Es **solo
-visual** (no toca entidades ni la base; la persistencia de totales sigue siendo la del
-comando canónico). Verificación repetible: pasos 4d/4e/7b del
-  pantalla; es **solo visual** (no toca entidades ni la base; la persistencia de totales
-  sigue siendo la del comando canónico). Verificación repetible: pasos 4d y 7b del
-  selfcheck (5 agrupadores en 2 niveles en el fixture, igualdad exacta al abrir y tras
-  editar) y en la GUI (UIA-ValidacionGrilla.ps1): tras editar una hoja, el Importe visible
-  de OBRA cambia y equivale exactamente a la suma de los conceptos visibles.- El texto editado se captura **dentro del evento** `CellEditEnding` y el refresco de la
+  pantalla; **un importe hoja ausente o no interpretable falla explícitamente con la fila
+  identificada** (`ImporteVisibleDeConcepto`): nunca se sustituye por cero en silencio; la
+  interpretación se cubre con pruebas en es-ES y es-MX (paso 4e del selfcheck). Es **solo
+  visual** (no toca entidades ni la base; la persistencia de totales sigue siendo la del
+  comando canónico). Verificación repetible: pasos 4d/4e/7b del selfcheck (5 agrupadores
+  en 2 niveles en el fixture, igualdad exacta al abrir y tras editar) y en la GUI
+  (UIA-ValidacionGrilla.ps1): tras editar una hoja, el Importe visible de OBRA cambia y
+  equivale exactamente a la suma de los conceptos visibles.
+- El texto editado se captura **dentro del evento** `CellEditEnding` y el refresco de la
   grilla se agenda con prioridad `Background`: leerlo más tarde devuelve `null` (Avalonia
   retira/recicla el TextBox) y reconstruir el `ItemsSource` durante el pipeline de commit
   del control dejaba un editor huérfano que bloqueaba F2/teclear. Ambos defectos se
@@ -199,6 +206,25 @@ comando canónico). Verificación repetible: pasos 4d/4e/7b del
 
 - **Solo se ejecutó en Windows.** Ninguna compatibilidad Linux/macOS está demostrada hasta
   correr los mismos escenarios en los tres sistemas.
+- **Adaptación al diseño de candado de #282 (cambio de núcleo presente en el worktree y
+  validado contra él):** el diseño vigente deja el archivo `.lock` persistente tras
+  liberar (el candado es el handle) y la duplicación toma el candado del origen antes del
+  snapshot. Consecuencias en esta PoC: las verificaciones 8 y 11 del selfcheck y el cierre
+  de la GUI validan la **READQUISICIÓN** del candado tras cerrar (nunca la ausencia del
+  archivo); el fixture rastreado (y cualquier origen) se **copia al workspace temporal
+  antes de duplicar** para no crear sidecars (`.lock`/wal/shm/journal) junto al archivo
+  versionado (el selfcheck paso 10 y el script UIA lo comprueban). La carrera
+  liberar→borrar que describían las sondas históricas queda **sustituida por el diseño**
+  (ya no se borra el `.lock` al liberar); las limitaciones reales vigentes son: la
+  coordinación solo cubre procesos cooperativos de esta versión sobre archivos locales
+  (no protege frente a procesos no cooperativos, redes ni versiones anteriores), y la
+  verificación entre procesos en Linux/macOS sigue pendiente de corrida en cada sistema.
+- **Sondas de investigación previas (`--probar-carrera-candado`, `--probar-duplicacion-abierta`):**
+  fueron escritas para el diseño anterior (carrera release→delete y duplicación con origen
+  abierto); **no corresponden al diseño nuevo de #282** y no deben usarse como validación
+  del comportamiento actual. Se conservan sin borrar nada ajeno; sus resultados son
+  históricos/diagnóstico. La simulación de carrera tampoco borra archivos candado ajenos
+  (opera solo en su workspace temporal).
 - **Riesgo de candado en Unix, sin validar:** la sonda de bloqueo entre procesos (3b) es
   una exigencia en todos los sistemas — si un subproceso abre la copia con la sesión
   activa, el selfcheck falla en ese sistema en lugar de reportar OK. Su resultado todavía
@@ -225,8 +251,9 @@ comando canónico). Verificación repetible: pasos 4d/4e/7b del
 - **Pegado deshabilitado:** el pegado de portapapeles se retiró de la PoC porque una
   integración fiable (multirrango con `BudgetClipboardPasteService` y asignación de columnas)
   excede el alcance del prototipo; el pegado ingenuo de una celda no era seguro.
-- **Interacción de grilla: verificada en Windows con automatización real del SO** (script
-  `UIA-ValidacionGrilla.ps1`, UIA + teclado y ratón reales sobre la GUI lanzada con
+- **Interacción de grilla: verificada en Windows con automatización real del SO, solo
+  teclado** (script
+  `UIA-ValidacionGrilla.ps1`, UIA y teclado reales sobre la GUI lanzada con
   `--workspace` temporal, con comprobación del hash del original antes/después). Gestos y
   resultados observados: clic sencillo no edita; doble clic abre el editor con el valor
   canónico y Enter persiste (cantidad 2.0 → 25.0); F2 sobre la celda actual edita y

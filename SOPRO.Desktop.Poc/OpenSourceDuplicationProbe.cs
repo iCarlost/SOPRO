@@ -113,31 +113,32 @@ namespace Sopro.DesktopPoc
                     return 3;
                 }
 
-                var allowedWhileOpen = sceneA.Allowed || sceneB.Allowed;
-                if (allowedWhileOpen)
+                var rechazoCoherente = !sceneA.Allowed && !sceneB.Allowed;
+                if (rechazoCoherente)
                 {
                     Console.WriteLine(
-                        "[RIESGO CONFIRMADO EN ESTE OS] La instantánea exclusiva no frenó la "
-                        + "duplicación con la fuente abierta y una conexión SQLite activa "
-                        + "(la copia se publicó o avanzó hasta otra validación). "
-                        + "El candado exclusivo de instantánea no se impuso en esta plataforma; "
-                        + "no se declara corrupción, pero tampoco está garantizada la copia segura.");
-                    var invalidDestination = sceneA.DestinationInvalid || sceneB.DestinationInvalid;
-                    if (invalidDestination)
-                    {
-                        Console.WriteLine(
-                            "[ALERTA ADICIONAL] Al menos una copia en caliente no pasó la "
-                            + "verificación de integridad; revise el detalle de la escena.");
-                    }
-
-                    return 2;
+                        "[RECHAZADA EN ESTE OS] La duplicación fue rechazada en ambas escenas "
+                        + "mientras la fuente estaba abierta. Bajo el diseño vigente de #282 el "
+                        + "rechazo viene del candado del origen; es el resultado observado en esta "
+                        + "plataforma; no valida Unix/macOS y el núcleo no se modificó desde esta sonda.");
+                    return 0;
                 }
 
                 Console.WriteLine(
-                    "[RECHAZADA EN ESTE OS] La duplicación fue rechazada en ambas escenas "
-                    + "mientras la fuente estaba abierta. Es el resultado observado en esta "
-                    + "plataforma; no valida Unix/macOS y el núcleo no se modificó.");
-                return 0;
+                    "[HALLAZGO CONTRA EL DISEÑO VIGENTE (#282)] La duplicación se publicó (o "
+                    + "avanzó a otra validación) con la fuente abierta en otra sesión. Bajo el "
+                    + "diseño vigente el candado del origen debería frenarla: reportar al núcleo. "
+                    + "Esta sonda es histórica del diseño anterior; la verificación canónica del "
+                    + "diseño nuevo es --probar-candado-actual.");
+                var invalidDestination = sceneA.DestinationInvalid || sceneB.DestinationInvalid;
+                if (invalidDestination)
+                {
+                    Console.WriteLine(
+                        "[ALERTA ADICIONAL] Al menos una copia en caliente no pasó la "
+                        + "verificación de integridad; revise el detalle de la escena.");
+                }
+
+                return 2;
             }
             catch (Exception ex)
             {
@@ -259,8 +260,11 @@ namespace Sopro.DesktopPoc
                 var destination = draft.Publish(draft.Proyecto);
                 payload = "publicada\n" + destination;
             }
-            catch (InvalidOperationException ex) when (!snapshotPrepared)
+            catch (Exception ex) when (!snapshotPrepared && ex is InvalidOperationException or WorkspaceLockedException)
             {
+                // InvalidOperationException: diseño anterior (instantánea exclusiva).
+                // WorkspaceLockedException: diseño vigente de #282 (candado del origen).
+                // Ambos son rechazos legítimos de la duplicación antes de copiar.
                 payload = "rechazada\n" + ex.GetType().Name + "\n" + FirstLine(ex.Message);
             }
             catch (Exception ex)
@@ -280,8 +284,8 @@ namespace Sopro.DesktopPoc
             ProbeActor? owner = null;
             var detail = new List<string>();
             var instrumented = true;
-            var allowed = false;
             var destinationInvalid = false;
+            DuplicationOutcome? outcome = null;
 
             try
             {
@@ -293,8 +297,7 @@ namespace Sopro.DesktopPoc
                 detail.Add($".lock presente: {File.Exists(sourcePath + ".lock")}");
                 detail.Add($"sidecars con la fuente abierta: {FormatSidecars(sourcePath)}");
 
-                var outcome = DuplicateInThisProcess(workspace, sourcePath, "ws-a", "Copia-Sonda-A");
-                allowed = outcome.Published || outcome.AdvancedPastSnapshot;
+                outcome = DuplicateInThisProcess(workspace, sourcePath, "ws-a", "Copia-Sonda-A");
                 destinationInvalid = outcome.Published && !outcome.DestinationVerified;
                 if (!outcome.Published && !outcome.SnapshotBlocked && !outcome.AdvancedPastSnapshot)
                 {
@@ -326,8 +329,9 @@ namespace Sopro.DesktopPoc
             }
 
             PrintDetail(detail);
-            PrintSceneResult(instrumented, allowed, "A");
-            return new SceneResult(instrumented, allowed, destinationInvalid, string.Join(" | ", detail));
+            var publishedA = outcome is not null && outcome.Published;
+            PrintSceneResult(instrumented, outcome?.FailureType, publishedA, "A");
+            return new SceneResult(instrumented, publishedA, destinationInvalid, string.Join(" | ", detail));
         }
 
         private static SceneResult RunSceneB(ProbeWorkspace workspace, string sourcePath)
@@ -349,8 +353,10 @@ namespace Sopro.DesktopPoc
             ProbeActor? duplicator = null;
             var detail = new List<string>();
             var instrumented = true;
-            var allowed = false;
             var destinationInvalid = false;
+            var failureTypeB = string.Empty;
+            var snapshotBlockedB = false;
+            var publishedB = false;
 
             try
             {
@@ -380,7 +386,7 @@ namespace Sopro.DesktopPoc
 
                 if (string.Equals(parsed.Kind, "publicada", StringComparison.Ordinal))
                 {
-                    allowed = true;
+                    publishedB = true;
                     if (!string.IsNullOrWhiteSpace(parsed.Value))
                     {
                         var check = VerifyDestination(parsed.Value);
@@ -397,14 +403,30 @@ namespace Sopro.DesktopPoc
                 }
                 else if (string.Equals(parsed.Kind, "rechazada", StringComparison.Ordinal))
                 {
-                    // Una excepción distinta de la del candado exclusivo significa
-                    // que la instantánea ya avanzó y el rechazo vino después: el
-                    // candado no se impuso en este OS.
+                    // Clasificación por diseño: WorkspaceLockedException = candado del
+                    // origen del diseño vigente #282 (rechazo correcto); la marca de
+                    // instantánea exclusiva corresponde al diseño anterior.
                     var snapshotBlocked = parsed.Message.Contains(
                         ExclusiveSnapshotRejectionMarker,
                         StringComparison.OrdinalIgnoreCase);
-                    allowed = !snapshotBlocked;
-                    if (!snapshotBlocked)
+                    var candadoOrigen = string.Equals(
+                        parsed.Value,
+                        nameof(WorkspaceLockedException),
+                        StringComparison.Ordinal);
+                    failureTypeB = parsed.Value;
+                    snapshotBlockedB = snapshotBlocked;
+                    publishedB = false;
+                    if (candadoOrigen)
+                    {
+                        detail.Add(
+                            "duplicación frenada por el candado del origen ANTES de copiar "
+                            + "(diseño vigente #282).");
+                    }
+                    else if (snapshotBlocked)
+                    {
+                        detail.Add("la instantánea exclusiva frenó la copia (diseño anterior).");
+                    }
+                    else
                     {
                         detail.Add(
                             "la instantánea exclusiva NO frenó la copia; el rechazo posterior "
@@ -440,8 +462,9 @@ namespace Sopro.DesktopPoc
             }
 
             PrintDetail(detail);
-            PrintSceneResult(instrumented, allowed, "B");
-            return new SceneResult(instrumented, allowed, destinationInvalid, string.Join(" | ", detail));
+            var permitidaB = publishedB;
+            PrintSceneResult(instrumented, failureTypeB, publishedB, "B");
+            return new SceneResult(instrumented, permitidaB, destinationInvalid, string.Join(" | ", detail));
         }
 
         private static DuplicationOutcome DuplicateInThisProcess(
@@ -473,11 +496,17 @@ namespace Sopro.DesktopPoc
                     SnapshotBlocked: false,
                     AdvancedPastSnapshot: false);
             }
-            catch (InvalidOperationException ex) when (!snapshotPrepared)
+            catch (Exception ex) when (!snapshotPrepared && ex is InvalidOperationException or WorkspaceLockedException)
             {
-                var snapshotBlocked = ex.Message.Contains(
-                    ExclusiveSnapshotRejectionMarker,
-                    StringComparison.OrdinalIgnoreCase);
+                // Ambos tipos son rechazos legítimos antes de copiar: la
+                // InvalidOperationException corresponde al diseño anterior
+                // (instantánea exclusiva) y la WorkspaceLockedException al diseño
+                // vigente de #282 (candado del origen). En ambos casos la copia
+                // quedó bloqueada antes de avanzar.
+                var snapshotBlocked = (ex is InvalidOperationException && ex.Message.Contains(
+                        ExclusiveSnapshotRejectionMarker,
+                        StringComparison.OrdinalIgnoreCase))
+                    || ex is WorkspaceLockedException;
                 return new DuplicationOutcome(
                     Published: false,
                     DestinationPath: null,
@@ -590,6 +619,12 @@ namespace Sopro.DesktopPoc
                     + $"nombre=\"{check.ProjectName}\"";
             }
 
+            if (string.Equals(outcome.FailureType, nameof(WorkspaceLockedException), StringComparison.Ordinal))
+            {
+                return $"duplicación RECHAZADA por el candado del origen (diseño vigente #282): "
+                    + $"{outcome.FailureMessage}";
+            }
+
             if (outcome.SnapshotBlocked)
             {
                 return $"duplicación RECHAZADA por la instantánea exclusiva: "
@@ -605,23 +640,33 @@ namespace Sopro.DesktopPoc
             return $"duplicación con ERROR INESPERADO: {outcome.FailureType}: {outcome.FailureMessage}";
         }
 
-        private static void PrintSceneResult(bool instrumented, bool allowed, string scene)
+        private static void PrintSceneResult(bool instrumented, string failureType, bool published, string scene)
         {
             if (!instrumented)
             {
                 Console.WriteLine($"   RESULTADO ESCENA {scene}: INSTRUMENTACIÓN INCOMPLETA");
             }
-            else if (allowed)
+            else if (published)
+            {
+                // La sonda es histórica (diseño anterior). Bajo el diseño vigente de
+                // #282 una publicación con la fuente abierta NO debe ocurrir: se
+                // reporta como hallazgo para el núcleo, sin convertir esta sonda en
+                // la validación del diseño nuevo (para eso está --probar-candado-actual).
+                Console.WriteLine(
+                    $"   RESULTADO ESCENA {scene}: PUBLICACIÓN CON FUENTE ABIERTA — HALLAZGO CONTRA EL "
+                    + "DISEÑO VIGENTE (#282), escalar al núcleo.");
+            }
+            else if (string.Equals(failureType, nameof(WorkspaceLockedException), StringComparison.Ordinal))
             {
                 Console.WriteLine(
-                    $"   RESULTADO ESCENA {scene}: INSTANTÁNEA EXCLUSIVA NO IMPUESTA "
-                    + "con la fuente abierta (la duplicación publicó o avanzó a otra validación).");
+                    $"   RESULTADO ESCENA {scene}: DUPLICACIÓN RECHAZADA POR EL CANDADO DEL ORIGEN "
+                    + "(diseño vigente #282) — coherente.");
             }
             else
             {
                 Console.WriteLine(
-                    $"   RESULTADO ESCENA {scene}: RECHAZADA POR LA INSTANTÁNEA EXCLUSIVA "
-                    + "con la fuente abierta.");
+                    $"   RESULTADO ESCENA {scene}: DUPLICACIÓN RECHAZADA con la fuente abierta "
+                    + $"({failureType}, diseño anterior) — coherente para ese diseño.");
             }
         }
 

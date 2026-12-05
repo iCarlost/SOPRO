@@ -26,6 +26,7 @@ public sealed class CatalogoGeneral2026AssetTests
 
     private static readonly byte[] CabeceraSqlite = Encoding.ASCII.GetBytes("SQLite format 3\0");
     private static readonly string[] SufijosColaterales = { "-wal", "-shm", ".lock" };
+    private static readonly string[] SufijosSqlite = { "-wal", "-shm" };
 
     private string _baseDir = null!;
     private string _soproFolder = null!;
@@ -168,8 +169,14 @@ public sealed class CatalogoGeneral2026AssetTests
                 SchemaManager.VersionActual));
         }
 
-        Assert.IsFalse(File.Exists(copiaPath + ".lock"), "El candado debe liberarse al cerrar la sesión.");
-        AssertSinColaterales(copiaPath);
+        Assert.IsTrue(
+            File.Exists(copiaPath + ".lock"),
+            "El .lock se conserva al cerrar la sesión, pero el candado debe quedar libre.");
+        using (WorkspaceLock.Acquire(copiaPath))
+        {
+        }
+
+        AssertSinSufijos(copiaPath, SufijosSqlite);
 
         if (assetFuente is not null)
         {
@@ -206,8 +213,11 @@ public sealed class CatalogoGeneral2026AssetTests
     }
 
     private static void AssertSinColaterales(string dbPath)
+        => AssertSinSufijos(dbPath, SufijosColaterales);
+
+    private static void AssertSinSufijos(string dbPath, string[] sufijos)
     {
-        foreach (string sufijo in SufijosColaterales)
+        foreach (string sufijo in sufijos)
         {
             string colateral = dbPath + sufijo;
             Assert.IsFalse(File.Exists(colateral), $"No debe existir el archivo colateral: {colateral}");

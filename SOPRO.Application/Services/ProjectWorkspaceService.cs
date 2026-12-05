@@ -91,6 +91,13 @@ namespace SOPRO.Application.Services
                 .ToList();
         }
 
+        /// <summary>
+        /// Elimina el archivo de proyecto indicado. No elimina el `.lock`
+        /// persistente: <see cref="WorkspaceLock"/> lo conserva a propósito para
+        /// no reintroducir la carrera liberar→borrar. Un `.lock` huérfano junto a
+        /// un proyecto eliminado es una limitación conocida; no bloquea una
+        /// futura creación con el mismo nombre y no debe borrarse con SOPRO abierto.
+        /// </summary>
         public bool DeleteProjectFile(string projectPath)
         {
             if (!File.Exists(projectPath))

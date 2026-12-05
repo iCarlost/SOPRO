@@ -137,9 +137,33 @@ namespace Sopro.DesktopPoc
             Log($"Origen seleccionado: {sourcePath}");
             Log($"Hash SHA-256 del original: {PocProjectController.HashFileSha256(sourcePath)}");
 
+            string origenSeguro;
             try
             {
-                var snapshot = await Task.Run(() => _controller.PrepareCopyAndOpen(sourcePath, copyName));
+                origenSeguro = _controller.PrepararOrigenTemporal(sourcePath);
+            }
+            catch (Exception ex)
+            {
+                Log($"No se pudo preparar el origen temporal: {ex.Message}");
+                EstablecerEstado(preparando: false);
+                return;
+            }
+
+            if (!string.Equals(origenSeguro, sourcePath, StringComparison.OrdinalIgnoreCase))
+            {
+                Log("Fixture predeterminado detectado: se duplica desde una copia temporal "
+                    + $"({origenSeguro}) para no dejar .lock junto al archivo del repositorio.");
+            }
+            else
+            {
+                Log("Proyecto elegido por el usuario: se duplica en su ubicación (por diseño el "
+                    + "candado del origen deja un .lock junto a ese archivo mientras dura la "
+                    + "preparación y el archivo persiste según el diseño vigente).");
+            }
+
+            try
+            {
+                var snapshot = await Task.Run(() => _controller.PrepareCopyAndOpen(origenSeguro, copyName));
                 Log($"Copia publicada en el workspace: {snapshot.CopyPath}");
                 Log($"Proyecto abierto con el ciclo de vida existente: \"{snapshot.ProjectName}\" "
                     + $"(esquema soportado {snapshot.SchemaVersion}, IVA {snapshot.ProjectIva})");

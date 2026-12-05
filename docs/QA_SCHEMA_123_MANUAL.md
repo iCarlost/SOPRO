@@ -24,12 +24,23 @@ dotnet run --project SOPRO.WinForms\SOPRO.WinForms.csproj -c Release --no-build 
   "$qa\base.soproproj"
 ```
 
-Con cualquier caso, tomar hash antes/después y revisar que no quede candado:
+Con cualquier caso, tomar hash antes/después y revisar que el candado no quede
+retenido. El archivo `.lock` persiste por diseño y se reutiliza; no se borra al
+cerrar (ni siquiera al eliminar el proyecto). Su presencia es esperada:
 
 ```powershell
 Get-FileHash "$qa\caso.soproproj" -Algorithm SHA256
-Test-Path "$qa\caso.soproproj.lock"
+Test-Path "$qa\caso.soproproj.lock"   # True es válido: el handle debe estar libre
 ```
+
+La comprobación real es que el proyecto pueda volver a abrirse; si una segunda
+apertura falla con “ya está abierto”, el candado quedó retenido.
+
+Al duplicar, el candado cooperativo se crea junto al archivo de origen
+(`origen.soproproj.lock`) y también persiste; no es un residuo que deba borrarse.
+La carpeta del origen debe permitir crear ese archivo: si es de solo lectura o no
+admite escritura, la duplicación falla con un error de acceso, no crea borradores
+y no modifica el origen.
 
 Consultas de inspección:
 
@@ -50,7 +61,7 @@ Esperado:
 
 - Abre sin error en ambas ocasiones y conserva nombre/datos.
 - La versión es `SchemaVersion_2026.04.5`.
-- No queda `.lock` al cerrar.
+- El `.lock` puede persistir, pero no queda retenido: la reapertura funciona.
 
 ## 2. Compatibilidad de proyecto sin versión
 
@@ -81,7 +92,8 @@ Esperado:
 
 - Diálogo con `más reciente` y `Actualice SOPRO`.
 - La fila sigue siendo `SchemaVersion_2999.01.1` y sigue siendo única.
-- No se crean tablas/índices, el hash no cambia y no queda `.lock`.
+- No se crean tablas/índices y el hash no cambia. El `.lock` puede persistir,
+  pero no debe quedar retenido ni bloquear una reapertura.
 
 ## 4. Versión no reconocida y clave malformada
 
@@ -95,8 +107,8 @@ INSERT INTO __MigracionesCustom (Clave, FechaAplicacion)
 VALUES ('SchemaVersion_vNext', '2026-01-01T00:00:00.0000000');
 ```
 
-Esperado: diálogo con `no reconocida`; no hay migración, modificación de hash,
-cambio de clave ni `.lock` residual.
+Esperado: diálogo con `no reconocida`; no hay migración, modificación de hash
+ni cambio de clave. El `.lock` puede existir, pero no debe quedar retenido.
 
 ### 4B. Prefijo repetido
 
@@ -136,7 +148,8 @@ Esperado:
 
 - Diálogo con `UNIQUE constraint failed`.
 - Permanece `SchemaVersion_2026.04.4`; no aparece `.5`.
-- Las filas duplicadas permanecen intactas y no queda `.lock`.
+- Las filas duplicadas permanecen intactas. El `.lock` puede persistir, pero no
+  debe quedar retenido.
 
 Recuperar la copia eliminando el duplicado y recreando el índice:
 
@@ -190,7 +203,8 @@ Al abrir con SOPRO se espera:
 - Error SQLite con `no such column: FechaModificacion`.
 - Permanece `SchemaVersion_2026.04.4`; no aparece `.5`.
 - No queda `ActividadesProgramadas_FIX`.
-- La tabla original permanece con `ON DELETE RESTRICT` y no queda `.lock`.
+- La tabla original permanece con `ON DELETE RESTRICT`. El `.lock` puede
+  persistir, pero no debe quedar retenido.
 
 Reparar y repetir la apertura:
 
@@ -206,7 +220,8 @@ Ahora debe reconstruir la tabla con `ON DELETE SET NULL` y registrar
 
 Marcar como aprobado solo si pasan 1–5 y, si se ejecuta, el caso 6. Para cada
 fallo conservar: copia exacta, hash antes/después, SQL ejecutado, captura y
-texto completo del diálogo, existencia de `.lock`, existencia de
-`ActividadesProgramadas_FIX` y consulta posterior de `__MigracionesCustom`.
+texto completo del diálogo, existencia de `.lock` (puede persistir; lo relevante
+es que no esté retenido), existencia de `ActividadesProgramadas_FIX` y consulta
+posterior de `__MigracionesCustom`.
 
 Los dos hashes PDF legacy conocidos no forman parte de esta suite.

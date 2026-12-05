@@ -165,7 +165,7 @@ public sealed class ProjectWorkspaceServiceTests
         StringAssert.Contains(excepcion.Message, "Abrir proyecto");
         SqliteConnection.ClearAllPools();
         CollectionAssert.AreEqual(contenidoOriginal, File.ReadAllBytes(dbPath), "el archivo original no debe cambiar");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el error");
+        AssertCandadoLiberado(dbPath);
 
         using (var contexto = new SOPROContext(dbPath))
         {
@@ -201,7 +201,7 @@ public sealed class ProjectWorkspaceServiceTests
         StringAssert.Contains(excepcion.Message, "Elige otro nombre");
         SqliteConnection.ClearAllPools();
         CollectionAssert.AreEqual(contenidoOriginal, File.ReadAllBytes(rutaSaneada), "el archivo original no debe cambiar");
-        Assert.IsFalse(File.Exists(rutaSaneada + ".lock"), "el candado debe liberarse tras el error");
+        AssertCandadoLiberado(rutaSaneada);
 
         using (var contexto = new SOPROContext(rutaSaneada))
         {
@@ -210,6 +210,16 @@ public sealed class ProjectWorkspaceServiceTests
 
         using var reabierto = lifecycle.OpenProject(rutaSaneada);
         Assert.AreEqual("Obra/Norte", reabierto.Project.Nombre);
+    }
+
+    private static void AssertCandadoLiberado(string dbPath)
+    {
+        Assert.IsTrue(
+            File.Exists(dbPath + ".lock"),
+            "el .lock se conserva al liberar; la garantía es que el handle quede libre");
+        using (WorkspaceLock.Acquire(dbPath))
+        {
+        }
     }
 
     private static Proyecto CrearProyecto(string nombre) => new()

@@ -277,7 +277,7 @@ public sealed class ProjectLifecyclePreflightTests
 
         StringAssert.Contains(ex.Message, "El archivo no contiene un proyecto válido");
         Assert.AreEqual(hashOriginal, HashSha256(dbPath), "el SQLite ajeno no debe migrarse ni modificarse");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el rechazo");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -291,7 +291,7 @@ public sealed class ProjectLifecyclePreflightTests
             () => CrearServicio().OpenProject(dbPath));
 
         Assert.AreEqual(hashOriginal, HashSha256(dbPath), "el archivo vacío debe quedar intacto");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el rechazo");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -306,7 +306,7 @@ public sealed class ProjectLifecyclePreflightTests
             () => CrearServicio().OpenProject(dbPath));
 
         Assert.AreEqual(hashOriginal, HashSha256(dbPath), "no debe migrarse una tabla Proyectos incompleta");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el rechazo");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -323,7 +323,7 @@ public sealed class ProjectLifecyclePreflightTests
             () => CrearServicio().OpenProject(dbPath));
 
         Assert.AreEqual(hashOriginal, HashSha256(dbPath), "un lookalike no debe recibir tabla/columnas de migración");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el rechazo");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -342,7 +342,7 @@ public sealed class ProjectLifecyclePreflightTests
         Assert.IsFalse(
             TablaExiste(dbPath, "__MigracionesCustom"),
             "no debe crearse la tabla de migraciones antes de rechazar");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el rechazo");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -361,7 +361,7 @@ public sealed class ProjectLifecyclePreflightTests
         Assert.IsFalse(
             TablaExiste(dbPath, "__MigracionesCustom"),
             "no debe crearse la tabla de migraciones antes de rechazar");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el rechazo");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -386,7 +386,7 @@ public sealed class ProjectLifecyclePreflightTests
             servicio.CloseProjectSession(sesion);
         }
 
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "cerrar la sesión libera el candado");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -414,7 +414,7 @@ public sealed class ProjectLifecyclePreflightTests
             SchemaManager.VersionActual,
             SchemaManager.GetVersionRegistrada(verificacion),
             "la apertura debe aplicar la migración y registrar la versión actual");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse al cerrar");
+        AssertCandadoLiberado(dbPath);
     }
 
     /// <summary>
@@ -442,7 +442,7 @@ public sealed class ProjectLifecyclePreflightTests
             Assert.IsTrue(File.Exists(dbPath + ".lock"), "una apertura válida retiene el candado");
         }
 
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "cerrar la sesión libera el candado");
+        AssertCandadoLiberado(dbPath);
         Assert.IsFalse(TablaExiste(dbPath, "PlantillasReporte"),
             "la base reconstruida no trae PlantillasReporte; M012 debe omitir sus columnas sin fallar");
 
@@ -495,12 +495,22 @@ public sealed class ProjectLifecyclePreflightTests
 
         StringAssert.Contains(ex.Message, "más reciente");
         StringAssert.Contains(ex.Message, "Actualice SOPRO");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el rechazo");
+        AssertCandadoLiberado(dbPath);
 
         using var verificacion = new ProjectDbContextFactory().CreateReadOnly(dbPath);
         Assert.AreEqual(
             "2999.01.1",
             SchemaManager.GetVersionRegistrada(verificacion),
             "la apertura rechazada no debe borrar ni reemplazar la versión futura");
+    }
+
+    private static void AssertCandadoLiberado(string dbPath)
+    {
+        Assert.IsTrue(
+            File.Exists(dbPath + ".lock"),
+            "el .lock se conserva al liberar; la garantía es que el handle quede libre");
+        using (WorkspaceLock.Acquire(dbPath))
+        {
+        }
     }
 }

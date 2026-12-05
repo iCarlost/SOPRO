@@ -11,7 +11,7 @@ name: SOPRO PoC multiplataforma
 # Qué NO comprueba: la interfaz visual, la edición inline de la grilla, ni la
 # ausencia de la carrera del candado entre procesos. El paso 3b del selfcheck
 # solo verifica que un subproceso independiente es rechazado en cada runner;
-# no demuestra que el borrado posterior a la liberación del candado sea seguro.
+# El paso 8/11 del selfcheck valida la READQUISICIÓN del candado tras cerrar (no la ausencia del archivo .lock: el diseño vigente puede conservarlo), y el fixture rastreado se copia a RUNNER_TEMP antes de duplicar para no crear sidecars junto al archivo versionado.
 
 on:
   push:
@@ -119,6 +119,10 @@ jobs:
           New-Item -ItemType Directory -Path $ws -Force | Out-Null
 
           try {
+            # El selfcheck copia el fixture a <workspace>/origen-trabajo por su cuenta
+            # (el diseño vigente de duplicación toma el candado del origen, así que el
+            # fixture versionado nunca se duplica en sitio). No se precopia aquí:
+            # coincidiría con la ruta interna y File.Copy sobre sí mismo fallaría.
             & $env:POC_EXE --selfcheck --origen $env:POC_FIXTURE_PATH --workspace $ws --limpiar-copia --cultura es-ES
             $code = $LASTEXITCODE
             if ($code -ne 0) { throw "El selfcheck es-ES terminó con código $code." }

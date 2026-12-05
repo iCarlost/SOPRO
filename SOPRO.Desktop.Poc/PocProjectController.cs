@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Security.Cryptography;
 using SOPRO.Application.Contracts;
 using SOPRO.Application.Models;
@@ -97,7 +97,7 @@ namespace Sopro.DesktopPoc
             return Convert.ToHexStringLower(SHA256.HashData(stream));
         }
 
-        public static string FindDefaultFixturePath()
+        public static string? TryFindDefaultFixturePath()
         {
             var directory = new DirectoryInfo(AppContext.BaseDirectory);
             for (var i = 0; i < 8 && directory is not null; i++)
@@ -115,10 +115,45 @@ namespace Sopro.DesktopPoc
                 directory = directory.Parent;
             }
 
-            throw new FileNotFoundException(
-                $"No se encontró el proyecto sintético de prueba "
-                + $"({FixtureTestDataFolder}/{FixtureFileName}) "
-                + "a partir de " + AppContext.BaseDirectory);
+            return null;
+        }
+
+        public static string FindDefaultFixturePath()
+            => TryFindDefaultFixturePath()
+                ?? throw new FileNotFoundException(
+                    $"No se encontró el proyecto sintético de prueba "
+                    + $"({FixtureTestDataFolder}/{FixtureFileName}) "
+                    + "a partir de " + AppContext.BaseDirectory);
+
+        /// <summary>
+        /// Protección del fixture predeterminado: si el origen elegido ES el
+        /// fixture rastreado del repositorio, devuelve una copia temporal desde la
+        /// cual duplicar (el diseño vigente toma el candado del origen y dejaría
+        /// un .lock junto al archivo versionado). Los proyectos que el usuario
+        /// elige NO se copian silenciosamente: se duplican en su lugar y el .lock
+        /// de origen aparece junto a ellos, por diseño y documentado. La copia va en un
+        /// DIRECTORIO ÚNICO por preparación (Guid) y nunca sobrescribe una ruta existente:
+        /// evita colisiones entre instancias y el uso de rutas potencialmente ocupadas.
+        /// </summary>
+        public string PrepararOrigenTemporal(string sourcePath)
+        {
+            var rutaCompleta = Path.GetFullPath(sourcePath);
+            var fixture = TryFindDefaultFixturePath();
+            if (fixture is null
+                || !string.Equals(rutaCompleta, fixture, StringComparison.OrdinalIgnoreCase))
+            {
+                return rutaCompleta;
+            }
+
+            var destinoDirectorio = Path.Combine(
+                Path.GetTempPath(),
+                "SOPRO-PoC",
+                "origen-trabajo",
+                Guid.NewGuid().ToString("N"));
+            var destino = Path.Combine(destinoDirectorio, Path.GetFileName(rutaCompleta));
+            Directory.CreateDirectory(destinoDirectorio);
+            File.Copy(rutaCompleta, destino, overwrite: false);
+            return destino;
         }
 
         public PocSessionSnapshot PrepareCopyAndOpen(string sourcePath, string copyName)
@@ -410,6 +445,30 @@ namespace Sopro.DesktopPoc
         {
             _lifecycleService.CloseProjectSession(Session);
             Session = null;
+        }
+
+        /// <summary>
+        /// Verificación de liberación REAL tras cerrar la sesión: re-adquiere el
+        /// candado de la copia con WorkspaceLock.Acquire y lo libera. El diseño
+        /// vigente puede conservar el archivo .lock después de liberar; lo que
+        /// valida el ciclo es que el handle pueda tomarse de nuevo, no la
+        /// ausencia del archivo.
+        /// </summary>
+        public string VerificarReadquisicionCandado()
+        {
+            if (IsSessionOpen)
+            {
+                throw new InvalidOperationException("La sesión sigue abierta; ciérrala antes de verificar el candado.");
+            }
+
+            if (CopyPath is null)
+            {
+                throw new InvalidOperationException("No hay copia publicada.");
+            }
+
+            using var candado = WorkspaceLock.Acquire(CopyPath);
+            return $"Readquisición exitosa tras el cierre ({Path.GetFileName(candado.LockFilePath)}); "
+                + "el candado puede tomarse de nuevo, con o sin archivo .lock persistente.";
         }
 
         public PocSessionSnapshot ReopenCopy()

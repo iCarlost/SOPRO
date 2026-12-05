@@ -72,6 +72,10 @@ public class ProjectDuplicationServiceTests
 
             Assert.IsTrue(File.Exists(destino), "Dispose después de publicar no debe borrar el clon.");
             Assert.AreEqual(".soproproj", Path.GetExtension(destino));
+            Assert.AreEqual(
+                0,
+                Directory.GetFiles(workspace.ProjectsFolder, ".sopro-duplicado-*").Length,
+                "Publicar no debe dejar temporales ni .lock temporales huérfanos.");
             Assert.AreEqual(hashAntes, Sha256(source), "El origen no debe cambiar.");
             Assert.AreEqual(escrituraAntes, File.GetLastWriteTimeUtc(source), "La fecha del origen no debe cambiar.");
 
@@ -162,7 +166,7 @@ public class ProjectDuplicationServiceTests
     }
 
     [TestMethod]
-    public void PrepareDuplicate_FuenteAbiertaEnWal_FallaCerradoSinModificarOrigen()
+    public void PrepareDuplicate_FuenteConCandadoActivoYWal_FallaCerradoSinModificarOrigen()
     {
         if (!OperatingSystem.IsWindows())
         {
@@ -197,15 +201,172 @@ public class ProjectDuplicationServiceTests
 
             var workspace = NuevoWorkspace(root);
             var service = new ProjectDuplicationService(workspace, Factory);
-            var ex = Assert.ThrowsExactly<InvalidOperationException>(
+            var ex = Assert.ThrowsExactly<WorkspaceLockedException>(
                 () => service.PrepareDuplicate(source));
 
-            StringAssert.Contains(ex.Message, "exclusivamente",
-                "La duplicación debe indicar que la fuente abierta se rechazó por seguridad.");
+            StringAssert.Contains(ex.Message, source + ".lock",
+                "La duplicación debe identificar el candado del origen que impide la instantánea.");
             Assert.IsFalse(Directory.Exists(workspace.ProjectsFolder)
                 && Directory.GetFiles(workspace.ProjectsFolder).Length > 0,
-                "Un fallo cerrado no debe dejar borradores ni artefactos.");
+                "Un fallo cerrado no debe dejar borradores, sidecars ni .lock temporales.");
             AssertSidecarsSinCambios(sidecarsAntes, source, "El rechazo de una fuente WAL abierta");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            BorrarCarpeta(root);
+        }
+    }
+
+    [TestMethod]
+    public void PrepareDuplicate_FuenteAbiertaEnSesion_FallaCerradoSinTemporalesYReintentaTrasCerrar()
+    {
+        var root = NuevaCarpetaTemporal();
+        try
+        {
+            var source = Path.Combine(root, "fuente", "Origen.db");
+            Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+            CrearBaseActual(source, "Proyecto abierto en sesión");
+
+            var workspace = NuevoWorkspace(root);
+            var lifecycle = new ProjectLifecycleService(workspace, Factory);
+            var service = new ProjectDuplicationService(workspace, Factory);
+
+            var session = lifecycle.OpenProject(source);
+            try
+            {
+                var ex = Assert.ThrowsExactly<WorkspaceLockedException>(
+                    () => service.PrepareDuplicate(source));
+
+                StringAssert.Contains(ex.Message, source + ".lock",
+                    "El rechazo debe identificar el candado del origen abierto.");
+                AssertWorkspaceSinTemporales(workspace);
+            }
+            finally
+            {
+                lifecycle.CloseProjectSession(session);
+            }
+
+            SqliteConnection.ClearAllPools();
+            var hashAntes = Sha256(source);
+
+            using var draft = service.PrepareDuplicate(source);
+            Assert.AreEqual("Proyecto abierto en sesión", draft.Proyecto.Nombre,
+                "Al cerrar la sesión, el .lock persistente debe poder re-adquirirse.");
+            draft.Dispose();
+
+            Assert.AreEqual(hashAntes, Sha256(source),
+                "Duplicar tras cerrar la sesión no debe modificar el origen.");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            BorrarCarpeta(root);
+        }
+    }
+
+    [TestMethod]
+    public void PrepareDuplicate_LiberaElCandadoDeFuenteAntesDeEntregarElBorrador()
+    {
+        var root = NuevaCarpetaTemporal();
+        try
+        {
+            var source = Path.Combine(root, "fuente", "Origen.db");
+            Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+            CrearBaseActual(source, "Proyecto con candado liberado");
+
+            var service = new ProjectDuplicationService(NuevoWorkspace(root), Factory);
+
+            using var draft = service.PrepareDuplicate(source);
+
+            // La instantánea ya terminó y sus handles están cerrados: el candado
+            // del origen debe estar libre aunque el borrador siga activo.
+            using var sourceLock = WorkspaceLock.Acquire(source);
+            Assert.AreEqual(source + ".lock", sourceLock.LockFilePath);
+            Assert.IsTrue(File.Exists(source + ".lock"),
+                "el .lock de la fuente se conserva; solo se libera el handle");
+            Assert.IsNotNull(draft.Proyecto);
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            BorrarCarpeta(root);
+        }
+    }
+
+    [TestMethod]
+    public void PrepareDuplicate_FalloAlLiberarCandadoDeFuente_LimpiaElBorradorYConservaElError()
+    {
+        var root = NuevaCarpetaTemporal();
+        try
+        {
+            var source = Path.Combine(root, "fuente", "Origen.db");
+            Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+            CrearBaseActual(source, "Proyecto con candado de fuente roto");
+
+            var hashAntes = Sha256(source);
+            var workspace = NuevoWorkspace(root);
+            var throwingSourceLock = new ThrowingDisposeLock(throwOnce: false);
+            var service = new ProjectDuplicationService(
+                workspace,
+                Factory,
+                fileOperations: null,
+                lockFactory: null,
+                sourceLockFactory: _ => throwingSourceLock);
+
+            var ex = Assert.ThrowsExactly<IOException>(
+                () => service.PrepareDuplicate(source));
+
+            StringAssert.Contains(ex.Message, "Fallo de liberación de candado forzado",
+                "El fallo al liberar el candado de la fuente debe conservarse.");
+            AssertWorkspaceSinTemporales(workspace);
+            Assert.AreEqual(hashAntes, Sha256(source),
+                "Un fallo de candado posterior a la instantánea no debe modificar el origen.");
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            BorrarCarpeta(root);
+        }
+    }
+
+    [TestMethod]
+    public void PrepareDuplicate_RutaDeLockDeFuenteNoDisponible_FallaSinArtefactosNiModificarOrigen()
+    {
+        var root = NuevaCarpetaTemporal();
+        try
+        {
+            var source = Path.Combine(root, "fuente", "Origen.db");
+            Directory.CreateDirectory(Path.GetDirectoryName(source)!);
+            CrearBaseActual(source, "Proyecto sin lock disponible");
+
+            // Un directorio en la ruta del .lock impide crear/abrir el candado de
+            // forma determinista, sin depender de ACL/chmod (no fiables con root
+            // o privilegios elevados). Es el mismo fallo que un directorio de
+            // origen sin permiso de escritura.
+            Directory.CreateDirectory(source + ".lock");
+            var hashAntes = Sha256(source);
+
+            var workspace = NuevoWorkspace(root);
+            var service = new ProjectDuplicationService(workspace, Factory);
+
+            try
+            {
+                service.PrepareDuplicate(source);
+            }
+            catch (Exception ex) when (ex is UnauthorizedAccessException or IOException)
+            {
+                // Windows suele lanzar UnauthorizedAccessException; otros
+                // runtimes pueden envolver el mismo fallo en IOException.
+                StringAssert.Contains(ex.Message, source + ".lock",
+                    "El error debe identificar la ruta del .lock que no pudo usarse.");
+                AssertWorkspaceSinTemporales(workspace);
+                Assert.AreEqual(hashAntes, Sha256(source),
+                    "Un fallo al crear el candado no debe modificar el origen.");
+                return;
+            }
+
+            Assert.Fail("La duplicación debía fallar si no puede crear el .lock de la fuente.");
         }
         finally
         {
@@ -822,6 +983,19 @@ public class ProjectDuplicationServiceTests
     }
 
     // ── Helpers ────────────────────────────────────────────────────────────────
+
+    private static void AssertWorkspaceSinTemporales(ProjectWorkspaceService workspace)
+    {
+        if (!Directory.Exists(workspace.ProjectsFolder))
+            return;
+
+        var archivos = Directory.GetFiles(workspace.ProjectsFolder);
+        Assert.AreEqual(
+            0,
+            archivos.Length,
+            "Un fallo cerrado no debe dejar borradores, sidecars ni .lock temporales: "
+            + string.Join("; ", archivos));
+    }
 
     private static ProjectWorkspaceService NuevoWorkspace(string root)
         => new(

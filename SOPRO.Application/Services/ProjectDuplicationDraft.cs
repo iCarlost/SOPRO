@@ -4,6 +4,7 @@ using SOPRO.Data.Factories;
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 
 namespace SOPRO.Application.Services;
 
@@ -122,16 +123,17 @@ public sealed class ProjectDuplicationDraft : IDisposable
             // entre la comprobación inicial y la toma del candado.
             EnsureDestinationAvailable(destinationPath);
 
-            ApplyMetadata(editedProject, _draftPath!);
-            ProjectDuplicationService.CheckpointAndClose(_draftPath!);
+            var draftPath = _draftPath!;
+            ApplyMetadata(editedProject, draftPath);
+            ProjectDuplicationService.CheckpointAndClose(draftPath);
 
             // Si algún sidecar temporal no se puede borrar, esto lanza antes del
             // Move: nunca se declara publicada una copia con residuos.
-            ProjectDuplicationService.DeleteSidecars(_draftPath!, _fileOperations);
+            ProjectDuplicationService.DeleteSidecars(draftPath, _fileOperations);
 
             // El temporal vive en la misma carpeta/volumen que el destino. Move
             // sin overwrite es la frontera de publicación: nunca reemplaza.
-            File.Move(_draftPath!, destinationPath, overwrite: false);
+            File.Move(draftPath, destinationPath, overwrite: false);
 
             published = true;
             _draftPath = null;
@@ -148,6 +150,17 @@ public sealed class ProjectDuplicationDraft : IDisposable
             catch (Exception)
             {
                 // El candado temporal solo era necesario durante el borrador.
+            }
+
+            // El .lock del temporal no debe quedar huérfano tras publicar. Se
+            // elimina recién después de liberar su handle (nunca desde Dispose).
+            try
+            {
+                ProjectDuplicationService.TryDeleteDraftLockFile(draftPath, _fileOperations);
+            }
+            catch (Exception)
+            {
+                // Un .lock temporal residual no invalida una publicación ya movida.
             }
 
             return destinationPath;
@@ -251,6 +264,25 @@ public sealed class ProjectDuplicationDraft : IDisposable
             {
                 lockError = ex;
             }
+        }
+
+        // El .lock del temporal es privado (ruta GUID no publicada): se elimina
+        // después de liberar el handle. Nunca se borra el .lock de un proyecto.
+        try
+        {
+            var lockResidual = ProjectDuplicationService.TryDeleteDraftLockFile(
+                draftPath,
+                _fileOperations);
+            if (lockResidual.Count > 0)
+            {
+                residual = residual.Concat(lockResidual).ToArray();
+                cleanupError ??= new ProjectDraftCleanupException(lockResidual);
+            }
+        }
+        catch (Exception ex)
+        {
+            cleanupError ??= ex;
+            residual = ProjectDuplicationService.GetDraftFileCandidates(draftPath);
         }
 
         // Solo se olvida la ruta cuando no quedan archivos residuales.

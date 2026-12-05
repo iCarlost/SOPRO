@@ -51,7 +51,13 @@ namespace Sopro.DesktopPoc
 
             Step(ref passed, "2. Preparar copia y abrir mediante el flujo de la UI", () =>
             {
-                window.TxtOrigen.Text = PocProjectController.FindDefaultFixturePath();
+                // El fixture rastreado nunca se duplica en sitio (el diseño vigente
+                // de duplicación toma el candado del origen): se copia al workspace
+                // temporal y la UI usa esa copia como origen.
+                var origenTrabajo = Path.Combine(workspace, "origen-trabajo", "proyecto-sintetico-vial-demo.db");
+                Directory.CreateDirectory(Path.GetDirectoryName(origenTrabajo)!);
+                File.Copy(PocProjectController.FindDefaultFixturePath(), origenTrabajo, overwrite: true);
+                window.TxtOrigen.Text = origenTrabajo;
                 window.BtnPreparar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (!EsperarHasta(
                         () => controller.IsSessionOpen

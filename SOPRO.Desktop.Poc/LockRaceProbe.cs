@@ -41,6 +41,11 @@ namespace Sopro.DesktopPoc
             {
                 Console.WriteLine("== Sonda de carrera release->delete del candado de workspace ==");
                 Console.WriteLine(
+                    "[HISTORICA] Simula el ALGORITMO ANTIGUO (Dispose borraba el .lock). El diseño "
+                    + "vigente de #282 ya no borra el .lock al liberar y la duplicación toma el candado "
+                    + "del origen; sus verificaciones son --probar-bloqueo y --probar-candado-actual. "
+                    + "No usar como validación del diseño actual.");
+                Console.WriteLine(
                     $"OS: {RuntimeInformation.OSDescription} | Arquitectura: {RuntimeInformation.OSArchitecture}");
                 Console.WriteLine($"Runtime: .NET {Environment.Version}");
                 Console.WriteLine($"Workspace de la sonda: {workspace.Root}");

@@ -51,8 +51,20 @@ namespace Sopro.DesktopPoc
                     return 1;
                 }
 
+                // El fixture rastreado (o cualquier origen) NUNCA se duplica en
+                // sitio: el diseño vigente de duplicación toma el candado del
+                // origen, lo que crearía un .lock junto al archivo. La copia de
+                // trabajo vive en el workspace temporal y es desechable; la
+                // integridad del ORIGINAL se verifica por hash y sidecars.
+                var carpetaOrigen = Path.Combine(
+                    workspaceOverride ?? Path.GetTempPath(), "origen-trabajo");
+                Directory.CreateDirectory(carpetaOrigen);
+                var origenTrabajo = Path.Combine(carpetaOrigen, Path.GetFileName(sourcePath));
+                File.Copy(sourcePath, origenTrabajo, overwrite: true);
+                Console.WriteLine($"Origen de trabajo (copia temporal): {origenTrabajo}");
+
                 var cantidadReproduccion = !string.IsNullOrWhiteSpace(culturaNombre);
-                var ok = Execute(controller, sourcePath, deleteCopy, cantidadReproduccion);
+                var ok = Execute(controller, sourcePath, origenTrabajo, deleteCopy, cantidadReproduccion);
                 Console.WriteLine(ok
                     ? "RESULTADO: OK — todos los pasos exigidos pasaron."
                     : "RESULTADO: FAIL — hay pasos fallidos arriba.");
@@ -69,23 +81,28 @@ namespace Sopro.DesktopPoc
         private static bool Execute(
             PocProjectController controller,
             string sourcePath,
+            string origenTrabajo,
             bool deleteCopy,
             bool cantidadReproduccion)
         {
             var passed = true;
 
             var hashBefore = string.Empty;
+            var hashOrigenTrabajo = string.Empty;
             Step(ref passed, "1. Hash SHA-256 del original (antes del ciclo)", () =>
             {
                 hashBefore = PocProjectController.HashFileSha256(sourcePath);
-                return hashBefore;
+                hashOrigenTrabajo = PocProjectController.HashFileSha256(origenTrabajo);
+                return hashBefore == hashOrigenTrabajo
+                    ? $"{hashBefore} (copia de trabajo idéntica; el original nunca se duplica en sitio)"
+                    : $"FALLO: la copia de trabajo difiere del original ({hashOrigenTrabajo})";
             });
 
             var copyName = $"PoC-Auto-{DateTime.Now:yyyyMMdd-HHmmss}";
             var snapshotObtained = false;
-            Step(ref passed, "2. Preparar duplicado del proyecto de prueba y abrirlo", () =>
+            Step(ref passed, "2. Preparar duplicado desde la copia de trabajo temporal y abrirlo", () =>
             {
-                var snapshot = controller.PrepareCopyAndOpen(sourcePath, copyName);
+                var snapshot = controller.PrepareCopyAndOpen(origenTrabajo, copyName);
                 snapshotObtained = true;
                 return $"{snapshot.RowCount} filas de presupuesto cargadas";
             });
@@ -252,13 +269,10 @@ namespace Sopro.DesktopPoc
             Step(ref passed, "7b. Totales visuales de agrupadores tras la edición (múltiples niveles)", () =>
                 VerificarTotalesVisuales(controller));
 
-            Step(ref passed, "8. Cerrar sesión (liberación de contexto y candado)", () =>
+            Step(ref passed, "8. Cerrar sesión y RE-ADQUIRIR el candado de la copia", () =>
             {
                 controller.CloseSession();
-                var lockFile = controller.CopyPath + ".lock";
-                return File.Exists(lockFile)
-                    ? $"FALLO: el candado sigue presente ({lockFile})"
-                    : "Candado liberado";
+                return controller.VerificarReadquisicionCandado();
             });
 
             Step(ref passed, "9. Reabrir la copia y verificar persistencia", () =>
@@ -281,25 +295,22 @@ namespace Sopro.DesktopPoc
                     + $"descripción={persistedDescription} (esperada {proposedDescription})";
             });
 
-            Step(ref passed, "10. Hash SHA-256 del original (tras el ciclo, sin sidecars)", () =>
+            Step(ref passed, "10. Original intacto y SIN sidecars junto al original rastreado", () =>
             {
                 var hashAfter = PocProjectController.HashFileSha256(sourcePath);
-                var sidecars = new[] { "-wal", "-shm", "-journal" }
+                var sidecars = new[] { "-wal", "-shm", "-journal", ".lock" }
                     .Where(suffix => File.Exists(sourcePath + suffix))
                     .ToList();
                 var unchanged = string.Equals(hashBefore, hashAfter, StringComparison.OrdinalIgnoreCase);
                 return unchanged && sidecars.Count == 0
-                    ? "Original intacto y sin sidecars"
+                    ? "Original intacto (hash igual) y sin sidecars (.lock/-wal/-shm/-journal) junto al original rastreado"
                     : $"FALLO: hash {(unchanged ? "igual" : "CAMBIADO")}, sidecars: {string.Join(", ", sidecars)}";
             });
 
-            Step(ref passed, "11. Cierre final de la sesión (sin residuo de candado)", () =>
+            Step(ref passed, "11. Cierre final de la sesión y RE-ADQUISICIÓN del candado", () =>
             {
                 controller.CloseSession();
-                var lockFile = controller.CopyPath + ".lock";
-                return File.Exists(lockFile)
-                    ? $"FALLO: el candado sigue presente ({lockFile})"
-                    : "Sesión cerrada y candado eliminado";
+                return controller.VerificarReadquisicionCandado();
             });
 
             if (deleteCopy && controller.CopyPath is not null)

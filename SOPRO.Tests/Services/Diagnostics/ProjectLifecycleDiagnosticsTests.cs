@@ -216,7 +216,7 @@ public sealed class ProjectLifecycleDiagnosticsTests
             "El archivo no contiene un proyecto válido"
         });
 
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el rechazo");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -257,7 +257,7 @@ public sealed class ProjectLifecycleDiagnosticsTests
             ex.Message
         });
 
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el fallo");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -303,7 +303,7 @@ public sealed class ProjectLifecycleDiagnosticsTests
             "Proyecto version futura"
         });
 
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el rechazo");
+        AssertCandadoLiberado(dbPath);
 
         using var verificacion = new ProjectDbContextFactory().CreateReadOnly(dbPath);
         Assert.AreEqual(
@@ -327,7 +327,7 @@ public sealed class ProjectLifecycleDiagnosticsTests
         StringAssert.Contains(ex.Message, "no contiene un proyecto válido");
         Assert.AreEqual(1, sink.Writes, "el sink debe haberse invocado una vez");
         Assert.AreEqual(1, sink.Flushes, "el sink debe vaciarse tras escribir, aunque falle");
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse aunque el sink falle");
+        AssertCandadoLiberado(dbPath);
     }
 
     [TestMethod]
@@ -390,7 +390,17 @@ public sealed class ProjectLifecycleDiagnosticsTests
             "Abrir proyecto"
         });
 
-        Assert.IsFalse(File.Exists(dbPath + ".lock"), "el candado debe liberarse tras el error");
+        AssertCandadoLiberado(dbPath);
+    }
+
+    private static void AssertCandadoLiberado(string dbPath)
+    {
+        Assert.IsTrue(
+            File.Exists(dbPath + ".lock"),
+            "el .lock se conserva al liberar; la garantía es que el handle quede libre");
+        using (WorkspaceLock.Acquire(dbPath))
+        {
+        }
     }
 
     private sealed class ThrowingDiagnosticsSink : IDiagnosticsSink

@@ -18,6 +18,11 @@ internal static class Program
             return LockRaceProbe.RunParent(args);
         }
 
+        if (args.Any(a => a.Equals("--probar-candado-actual", StringComparison.OrdinalIgnoreCase)))
+        {
+            return CurrentDesignLockProbe.Run(args);
+        }
+
         if (args.Any(a => a.Equals("--actor-candado", StringComparison.OrdinalIgnoreCase)))
         {
             return LockRaceProbe.RunActor(args);
