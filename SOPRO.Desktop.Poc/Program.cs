@@ -53,6 +53,11 @@ internal static class Program
             return HeadlessInteractionChecks.Run(args);
         }
 
+        if (args.Any(a => a.Equals("--probar-volumen", StringComparison.OrdinalIgnoreCase)))
+        {
+            return SyntheticVolumeProbe.Run(args);
+        }
+
         if (args.Any(a => a.Equals("--selfcheck", StringComparison.OrdinalIgnoreCase)))
         {
             return SelfCheckRunner.Run(args);

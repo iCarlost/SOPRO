@@ -32,6 +32,11 @@ SOPRO.Desktop.Poc.exe --probar-candado-actual --workspace <carpeta-temporal>
 # ver limitaciones)
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-interaccion --workspace <carpeta-temporal>
 
+# Prueba de volumen sintético (HEADLESS). Siembra una jerarquía sobre una copia
+# temporal del fixture con los comandos ADR-0001, mide carga/edición/totales y
+# verifica valores/precisión. No mide la GUI ni el desplazamiento visual.
+dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-volumen --workspace <carpeta-temporal>
+
 # Verificación de edición con interacción real del SO (UIA + teclado/ratón): lanza la GUI
 # con workspace temporal, edita cantidad (doble clic + Enter), cancela (Esc), edita
 # descripción y cierra con Alt+F4; verifica la base con --verificar-cantidad
@@ -43,6 +48,60 @@ SOPRO.Desktop.Poc.exe --verificar-cantidad <ruta-de-la-copia>
 # Interfaz gráfica
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build
 ```
+
+## Prueba de volumen sintético (headless)
+
+`--probar-volumen` construye una copia temporal del fixture (o de `--origen`),
+siembra una jerarquía sintética de **capítulos → subcapítulos → nivel 1 →
+conceptos** con los comandos canónicos ADR-0001 (`ExecuteImportCommand` y el
+pegado atómico con `ExecutePasteCommand`) y mide, en proceso:
+
+- carga de filas por `BudgetLoadService` (con los totales visuales de la PoC),
+- cálculo aislado de totales anidados por `BudgetHierarchyService`,
+- edición de cantidad por `ExecuteQuantityEditCommand` y una edición de texto.
+
+La siembra (importación + pegado de matrices) ocurre **antes** de medir y no
+forma parte de los tiempos reportados.
+
+Después verifica, con el motor canónico y la precisión del proyecto:
+
+- que cada hoja visible es editable y que su cantidad/importe visible coincide
+  con la cantidad redondeada y el importe recalculado;
+- que cada agrupador sintético (y los del fixture) muestra exactamente la suma
+  de las hojas visibles de su bloque, en varios niveles;
+- que los valores persistidos (P.U., importe, CD total y totales de
+  agrupadores) se corresponden con el motor tras editar y reabrir;
+- que el importe visible de una hoja editada mueve exactamente por su delta a
+  todos sus agrupadores ancestros;
+- que el fixture original conserva su hash SHA-256 y no gana sidecars.
+
+```powershell
+dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- `
+  --probar-volumen --workspace "$env:TEMP\sopro-volumen" --conceptos 25
+```
+
+Opciones: `--origen`, `--workspace`, `--conservar-workspace`, `--cultura`,
+`--capitulos` (5 por omisión), `--subcapitulos` (4), `--niveles1` (2),
+`--conceptos` (25), `--iteraciones` (3) y `--ediciones` (5). El tamaño por
+omisión es 1.000 conceptos hoja + 65 agrupadores, deliberadamente configurable:
+**no se afirma que sea representativo** de un proyecto real.
+
+**Advertencia de alcance:** es una medición **HEADLESS**. No crea ventana
+Avalonia, no renderiza la grilla y no mide desplazamiento, virtualización,
+pintado ni interacción. Los tiempos son observaciones de los servicios de datos
+y cálculo en proceso; **no son un benchmark de la GUI**. No se aplican umbrales
+de rendimiento ni se declara una conclusión sin un baseline medido en la misma
+máquina y condiciones; la salida imprime el entorno para que una corrida futura
+pueda compararse.
+
+Códigos de salida: `0` = verificaciones de valores/precisión correctas; `1` =
+alguna verificación falló o la corrida abortó; `2` = no se pudo sembrar de forma
+segura (por ejemplo, el proyecto no tiene matrices APU) o los parámetros son
+inválidos. La siembra nunca escribe junto al fixture rastreado: primero copia el
+origen al workspace temporal y solo esa copia se duplica y modifica. Con
+`--workspace` se crea una subcarpeta única y no se borra nada del usuario; sin
+él, el workspace temporal propio se elimina al terminar salvo
+`--conservar-workspace`.
 
 ## Sondas diagnósticas de bloqueo y duplicación
 
@@ -269,8 +328,11 @@ un hallazgo a confirmar por corrida; no una corrección.
   versión estable (recalcula P.U./Importe y agrupadores); la PoC no agrega ni altera
   aritmética. La comparación pantalla a pantalla con WinForms sobre la misma copia sigue
   siendo un escenario manual pendiente.
-- **Volumen y rendimiento de la grilla:** el fixture sintético tiene 11 filas; la medición
-  con datos representativos queda pendiente (ADR, paso 4).
+- **Volumen y rendimiento de la grilla:** el fixture sintético tiene 11 filas.
+  `--probar-volumen` mide carga, edición y totales anidados **headless** con un
+  tamaño configurable (por omisión 1.000 hojas), pero no mide renderizado,
+  desplazamiento ni interacción visual; la medición con datos representativos de
+  la GUI y su comparación con WinForms siguen pendientes (ADR, paso 4).
 - **Fuera de alcance:** informes PDF/Excel (GDI), "Guardar como" con el proyecto abierto,
   paridad de formularios, actualizador, Gantt.
 - La línea de Avalonia 11.3 está deprecada a favor de 12.x; se usó 11.3.23/11.3.13 (DataGrid)

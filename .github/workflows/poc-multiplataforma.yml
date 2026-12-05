@@ -9,7 +9,9 @@ name: SOPRO PoC multiplataforma
 # con es-ES y es-MX, usando un workspace temporal aislado por runner. Además
 # ejecuta las sondas del candado vigente (--probar-candado-actual) y de
 # duplicación con la fuente abierta (--probar-duplicacion-abierta), ambas sin
-# interfaz, y las pruebas enfocadas de SOPRO.Tests sobre el candado y la
+# interfaz; la prueba de volumen sintético con el tamaño por omisión de 1.000
+# conceptos hoja (--probar-volumen, también headless y sobre una copia en
+# RUNNER_TEMP), y las pruebas enfocadas de SOPRO.Tests sobre el candado y la
 # duplicación (WorkspaceLockTests, ProjectDuplicationServiceTests, etc.).
 #
 # Qué NO comprueba: la interfaz visual, la edición inline de la grilla, ni la
@@ -246,6 +248,50 @@ jobs:
             }
           }
 
+      # Prueba de volumen sintético HEADLESS con el tamaño por omisión (1.000
+      # conceptos hoja + agrupadores). Siembra una copia del fixture dentro de
+      # RUNNER_TEMP con los comandos canónicos ADR-0001, mide carga/edición/
+      # totales en proceso y verifica valores y precisión. No abre ventana, no
+      # renderiza y no simula ratón ni teclado. El --origen apunta al fixture
+      # versionado: la sonda solo lo lee, copia antes de escribir y comprueba
+      # que conserva su hash y no gana sidecars.
+      - name: Synthetic volume probe (default 1000, headless)
+        id: volumen
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $root = Join-Path $env:RUNNER_TEMP "poc-multiplataforma-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $ws = Join-Path $root 'volumen'
+          if (Test-Path -LiteralPath $ws) { Remove-Item -LiteralPath $ws -Recurse -Force }
+          New-Item -ItemType Directory -Path $ws -Force | Out-Null
+          $log = Join-Path $ws 'volumen.log'
+
+          try {
+            $salida = & $env:POC_EXE --probar-volumen --origen $env:POC_FIXTURE_PATH --workspace $ws 2>&1
+            $code = $LASTEXITCODE
+            $texto = $salida | Out-String
+            Set-Content -LiteralPath $log -Value $texto -Encoding utf8
+            Write-Host $texto
+
+            if ($code -ne 0) { throw "La prueba de volumen terminó con código $code." }
+            if ($texto -notmatch 'RESULTADO:\s*OK') {
+              throw "La prueba de volumen no reportó 'RESULTADO: OK'."
+            }
+            if ($texto -notmatch '\(1000 conceptos hoja,') {
+              throw "La prueba de volumen no sembró el tamaño por omisión de 1000 conceptos hoja."
+            }
+            if ($texto -match '\[FALLO\]') {
+              throw "La prueba de volumen reportó '[FALLO]'."
+            }
+          }
+          finally {
+            if (Test-Path -LiteralPath $ws) {
+              Remove-Item -LiteralPath $ws -Recurse -Force -ErrorAction SilentlyContinue
+            }
+          }
+
       # Pruebas enfocadas del núcleo que sostienen las sondas anteriores: la
       # suite completa ya se ejecuta en ci.yml; aquí solo el candado y la
       # duplicación en cada sistema operativo. No requieren interfaz.
@@ -289,6 +335,7 @@ jobs:
           SELFCHECK_ES_MX_OUTCOME: ${{ steps.selfcheck_es_mx.outcome }}
           LOCK_ACTUAL_OUTCOME: ${{ steps.lock_actual.outcome }}
           DUPLICACION_ABIERTA_OUTCOME: ${{ steps.duplicacion_abierta.outcome }}
+          VOLUMEN_OUTCOME: ${{ steps.volumen.outcome }}
           FOCUSED_TESTS_OUTCOME: ${{ steps.focused_tests.outcome }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -298,6 +345,7 @@ jobs:
             [pscustomobject]@{ Check = 'Headless framework interaction'; Outcome = $env:HEADLESS_OUTCOME },
             [pscustomobject]@{ Check = 'Current-design lock probe'; Outcome = $env:LOCK_ACTUAL_OUTCOME },
             [pscustomobject]@{ Check = 'Open-source duplication probe'; Outcome = $env:DUPLICACION_ABIERTA_OUTCOME },
+            [pscustomobject]@{ Check = 'Synthetic volume probe (1000)'; Outcome = $env:VOLUMEN_OUTCOME },
             [pscustomobject]@{ Check = 'Focused workspace/duplication tests'; Outcome = $env:FOCUSED_TESTS_OUTCOME }
           )
           $rows | Format-Table -AutoSize | Out-String | Write-Host
