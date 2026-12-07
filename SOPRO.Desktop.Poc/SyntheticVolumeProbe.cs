@@ -334,6 +334,11 @@ namespace Sopro.DesktopPoc
             MedirTotalesAnidados(rows, plan, indices, verification, med.TotalesMs);
 
             var target = plan.Leaves[plan.Leaves.Count / 2];
+            // La hoja objetivo de edición de cantidad es INTERMEDIA y debe tener
+            // matriz (verificación explícita de la revisión de #282).
+            verification.Check(
+                rows.First(r => r.Clave == target.Clave).EditableCantidad,
+                $"la hoja objetivo {target.Clave} (intermedia) no quedó editable (sin matriz)");
             var targetInicial = rows.FirstOrDefault(r => r.Clave == target.Clave);
             if (targetInicial is null)
             {

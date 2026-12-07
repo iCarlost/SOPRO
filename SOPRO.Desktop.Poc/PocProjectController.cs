@@ -202,14 +202,15 @@ namespace Sopro.DesktopPoc
         }
 
         /// <summary>
-        /// Parseo de cantidad sin ambigüedad de cultura: se permiten separador
-        /// decimal, signo y espacios de la cultura indicada (por omisión la
-        /// actual), pero NUNCA separadores de grupo ni exponente. Con eso "1,5" y
-        /// "1.5" no pueden reinterpretarse como magnitudes distintas en ninguna
-        /// cultura: o parsea sin ambigüedad o falla cerrado sin escribir nada. La
-        /// visualización canónica incluye separadores de grupo para valores
-        /// grandes, así que esa edición inline se rechaza con mensaje en lugar de
-        /// corromperse.
+        /// <summary>
+        /// Parseo de cantidad con la cultura de la vista. Reglas (falla cerrado):
+        /// acepta separador decimal de la cultura (maximo uno) y separadores de
+        /// grupo SOLO correctamente ubicados: cada grupo despues del primero con
+        /// exactamente tres digitos, y la parte decimal sin grupos; rechaza el
+        /// separador mal ubicado (p. ej. "1,5" en es-MX o "1.5" en es-ES), los
+        /// grupos mal formados ("12,34,5"), el exponente, la moneda y cualquier
+        /// otro caracter. El decimal resultante viaja al comando del nucleo sin
+        /// serializacion (fix #281): lo confirmado es lo persistido.
         /// </summary>
         public static bool TryParseCantidad(string? texto, out decimal cantidad, CultureInfo? cultura = null)
         {
@@ -220,27 +221,82 @@ namespace Sopro.DesktopPoc
             }
 
             var formato = (cultura ?? CultureInfo.CurrentCulture).NumberFormat;
+            var sepGrupo = formato.NumberGroupSeparator;
+            var sepDecimal = formato.NumberDecimalSeparator;
+            var candidato = texto.Trim();
 
-            const NumberStyles estilosSinGrupo = NumberStyles.AllowLeadingWhite
-                | NumberStyles.AllowTrailingWhite
-                | NumberStyles.AllowLeadingSign
-                | NumberStyles.AllowDecimalPoint;
+            // Solo digitos, signo inicial y los dos separadores de la cultura;
+            // rechaza exponente, moneda, parentesis y cualquier otro caracter.
+            foreach (var caracter in candidato)
+            {
+                if (!char.IsDigit(caracter)
+                    && caracter != sepGrupo[0]
+                    && caracter != sepDecimal[0]
+                    && caracter != '+'
+                    && caracter != '-'
+                )
+                {
+                    return false;
+                }
+            }
 
-            var grupo = formato.NumberGroupSeparator;
-            if (grupo.Length > 0 && texto.Contains(grupo, StringComparison.Ordinal))
+            // Partir en parte entera y decimal (maximo un separador decimal, sin
+            // quedar al inicio ni al final).
+            string parteEntera;
+            string? parteDecimal;
+            var indiceDecimal = candidato.IndexOf(sepDecimal, StringComparison.Ordinal);
+            if (indiceDecimal < 0)
+            {
+                parteEntera = candidato;
+                parteDecimal = null;
+            }
+            else
+            {
+                if (indiceDecimal == 0 || indiceDecimal > candidato.Length - sepDecimal.Length)
+                {
+                    return false;
+                }
+
+                parteEntera = candidato[..indiceDecimal];
+                parteDecimal = candidato[(indiceDecimal + sepDecimal.Length)..];
+            }
+
+            // La parte entera no puede volver a contener el separador decimal.
+            if (parteEntera.Contains(sepDecimal, StringComparison.Ordinal))
             {
                 return false;
             }
 
-            return decimal.TryParse(texto, estilosSinGrupo, formato, out cantidad);
+            // Grupos correctamente ubicados: si hay separador de grupo, la parte
+            // entera se divide y cada segmento tras el primero debe tener
+            // exactamente tres digitos (el primero, uno a tres, con signo).
+            if (parteEntera.Contains(sepGrupo, StringComparison.Ordinal))
+            {
+                var segmentos = parteEntera.Split(sepGrupo);
+                if (segmentos.Length < 2
+                    || segmentos[0].Length is < 1 or > 3
+                    || segmentos.Skip(1).Any(s => s.Length != 3 || !s.All(char.IsDigit))
+                    || segmentos[0].TrimStart('+', '-').Length == 0
+                    || !segmentos[0].TrimStart('+', '-').All(char.IsDigit))
+                {
+                    return false;
+                }
+            }
+            else if (parteEntera.TrimStart('+', '-').Length == 0
+                || !parteEntera.TrimStart('+', '-').All(char.IsDigit))
+            {
+                return false;
+            }
+
+            // La parte decimal solo acepta digitos (sin grupos).
+            if (parteDecimal is not null && !parteDecimal.All(char.IsDigit))
+            {
+                return false;
+            }
+
+            return decimal.TryParse(candidato, NumberStyles.Number & ~NumberStyles.AllowExponent, formato, out cantidad);
         }
 
-        /// <summary>
-        /// Validación de texto propuesto en la grilla de la PoC (descripción y
-        /// unidad): rechaza vacío o solo espacios (fallo cerrado, no se guarda
-        /// nada). Es una regla del prototipo para evitar limpiezas accidentales de
-        /// la celda; la ruta de persistencia es la misma de siempre y el resto
-        /// del comportamiento de cálculo no cambia.
         /// </summary>
         public static bool TextoPropuestoValido(string? texto)
             => !string.IsNullOrWhiteSpace(texto);
@@ -287,6 +343,27 @@ namespace Sopro.DesktopPoc
             return state.RowDisplays
                 .Select(d => new PocBudgetRow(d))
                 .ToList();
+        }
+
+        /// <summary>
+        /// Carga canonica con la paridad visual de agrupadores aplicada sobre los
+        /// displays: fuente de la vista para la grilla y para la fusion selectiva
+        /// (RefrescarFilasPreservandoEstado).
+        /// </summary>
+        public IReadOnlyList<BudgetGridRowDisplay> LoadDisplays()
+        {
+            if (Session is null)
+            {
+                throw new InvalidOperationException("No hay sesion abierta.");
+            }
+
+            using var context = _dbContextFactory.CreateReadOnly(CopyPath!);
+            var proyecto = context.Proyectos.FirstOrDefault()
+                ?? throw new InvalidOperationException("La copia no contiene un proyecto valido.");
+            var state = BudgetLoadService.BuildLoadState(context, proyecto);
+            AplicarTotalesVisualesAgrupadores(state, new MotorCalculoSopro(proyecto));
+
+            return state.RowDisplays;
         }
 
         /// <summary>

@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using SOPRO.Application.Contracts;
 using SOPRO.Application.Models.Presupuesto;
 using SOPRO.Application.Services;
@@ -182,16 +182,26 @@ namespace Sopro.DesktopPoc
             Step(ref passed, "4b. Parseo de cantidad sin ambigüedad en varias culturas (TryParseCantidad)", () =>
             {
                 var fallos = new List<string>();
+                // Reglas de la revision: grupos correctamente ubicados se aceptan
+                // (el decimal viaja sin serializacion tras #281); el separador de
+                // grupo mal ubicado y el decimal de otra cultura se RECHAZAN
+                // ("1,5" en es-MX y "1.5" en es-ES ya no se interpretan 15);
+                // negativos y grupos grandes validos; texto no numerico rechazado.
                 var casos = new (string Cultura, string Texto, bool Esperado, decimal Valor)[]
                 {
                     ("es-ES", "1,5", true, 1.5m),
+                    ("es-ES", "1.234,5", true, 1234.5m),
                     ("es-ES", "1.5", false, 0m),
-                    ("es-ES", "1.234", false, 0m),
+                    ("es-ES", "-1.234,5", true, -1234.5m),
+                    ("es-ES", "12.345.678,9", true, 12345678.9m),
                     ("es-MX", "1.5", true, 1.5m),
+                    ("es-MX", "1,234.5", true, 1234.5m),
+                    ("es-MX", "-1,234.5", true, -1234.5m),
+                    ("es-MX", "1,234,567.89", true, 1234567.89m),
+                    ("es-MX", "34,581.3000", true, 34581.3m),
                     ("es-MX", "1,5", false, 0m),
-                    ("es-MX", "1,234.5", false, 0m),
-                    ("en-US", "1.5", true, 1.5m),
-                    ("en-US", "1,234.5", false, 0m)
+                    ("es-MX", "12,34,5", false, 0m),
+                    ("es-MX", "no-es-numero", false, 0m)
                 };
 
                 foreach (var (culturaNombre, texto, esperado, valorEsperado) in casos)
@@ -206,8 +216,9 @@ namespace Sopro.DesktopPoc
                 }
 
                 return fallos.Count == 0
-                    ? $"{casos.Length} casos verificados: decimal simple aceptado en su cultura; "
-                    + "texto de otra cultura y con separadores de grupo rechazados"
+                    ? $"{casos.Length} casos verificados: grupos correctamente ubicados aceptados; "
+                    + "grupo mal ubicado y decimal de otra cultura rechazados (1,5 en es-MX y "
+                    + "1.5 en es-ES ya no se interpretan 15)"
                     : $"FALLO: {string.Join("; ", fallos)}";
             });
 

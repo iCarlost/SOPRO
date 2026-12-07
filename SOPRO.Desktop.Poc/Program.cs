@@ -1,4 +1,4 @@
-﻿using System.Linq;
+using System.Linq;
 using Avalonia;
 using Sopro.DesktopPoc;
 
@@ -51,6 +51,11 @@ internal static class Program
         if (args.Any(a => a.Equals("--probar-interaccion", StringComparison.OrdinalIgnoreCase)))
         {
             return HeadlessInteractionChecks.Run(args);
+        }
+
+        if (args.Any(a => a.Equals("--probar-desplazamiento", StringComparison.OrdinalIgnoreCase)))
+        {
+            return DesplazamientoChecks.Run(args);
         }
 
         if (args.Any(a => a.Equals("--probar-volumen", StringComparison.OrdinalIgnoreCase)))

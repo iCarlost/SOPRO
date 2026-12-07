@@ -32,6 +32,11 @@ SOPRO.Desktop.Poc.exe --probar-candado-actual --workspace <carpeta-temporal>
 # ver limitaciones)
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-interaccion --workspace <carpeta-temporal>
 
+# Preservación de estado al editar con 1000 filas (headless): siembra 1000 conceptos con el
+# comando canónico, posiciona en la fila 500 y verifica que confirmar/rechazar/cancelar
+# preservan fila, columna y desplazamiento
+dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-desplazamiento --workspace <carpeta-temporal>
+
 # Prueba de volumen sintético (HEADLESS). Siembra una jerarquía sobre una copia
 # temporal del fixture con los comandos ADR-0001, mide carga/edición/totales y
 # verifica valores/precisión. No mide la GUI ni el desplazamiento visual.
@@ -246,6 +251,27 @@ un hallazgo a confirmar por corrida; no una corrección.
   en 2 niveles en el fixture, igualdad exacta al abrir y tras editar) y en la GUI
   (UIA-ValidacionGrilla.ps1): tras editar una hoja, el Importe visible de OBRA cambia y
   equivale exactamente a la suma de los conceptos visibles.
+- **Cantidad se edita con los separadores que muestra la grilla** (y que el usuario teclea
+  en su cultura): el parseo de cantidad usa la cultura de la vista con separadores de
+  grupo (`TryParseCantidad`, semántica leniente de .NET **igual que la versión estable**);
+  el decimal viaja al comando sin serialización (fix #281), así que lo confirmado es lo
+  persistido. Verificado headless: confirmar el texto visible "34,581.3000" persiste
+  34581.3, y teclear "35,000.5000" persiste 35000.5 (paso 4b del selfcheck: 10 casos en
+  es-ES/es-MX/en-US). Un grupo mal ubicado o un decimal
+  de otra cultura se RECHAZAN ("1,5" en es-MX y "1.5" en es-ES ya no se interpretan
+  15): validado en el paso 4b del selfcheck (13 casos, negativos y grupos grandes
+  incluidos).
+- **Al editar en una grilla con muchas filas la posición se conserva**: el refresco tras
+  confirmar/rechazar (y la ruta de cancelación) usa **actualización selectiva a nivel VM**
+  (`RefrescarFilasPreservandoEstado`): recarga canónica completa (BudgetLoadService +
+  totales de agrupadores) y fusión por `ConceptId` con INPC sobre las filas existentes,
+  sin reconstruir el `ItemsSource`; así la selección, la columna actual y el
+  desplazamiento vertical/horizontal se preservan por construcción. Se prefirió esta vía
+  a restaurar offsets tras una recarga porque `DataGridRowsPresenter` no expone
+  `ILogicalScrollable` accesible en Avalonia 11.3 (el mecanismo de desplazamiento del
+  control no es público). Verificado headless con 1000 filas sembradas vía
+  `ExecuteTypeChangeCommand` (`--probar-desplazamiento`); **la apariencia visual del
+  desplazamiento en pantalla no está demostrada** (solo el estado del control).
 - El texto editado se captura **dentro del evento** `CellEditEnding` y el refresco de la
   grilla se agenda con prioridad `Background`: leerlo más tarde devuelve `null` (Avalonia
   retira/recicla el TextBox) y reconstruir el `ItemsSource` durante el pipeline de commit

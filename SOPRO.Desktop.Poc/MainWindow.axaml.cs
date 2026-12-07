@@ -1,4 +1,5 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
+using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia.Controls;
 using Avalonia.Input;
@@ -260,6 +261,93 @@ namespace Sopro.DesktopPoc
             }
         }
 
+        /// <summary>
+        /// Actualización selectiva a nivel VM: recarga canónica completa
+        /// (BudgetLoadService recalcula hojas y totales de agrupadores) y
+        /// FUSIÓN en la lista existente por ConceptId — las filas que existen
+        /// se actualizan in situ con INPC y solo se añaden/eliminan las que
+        /// aparecieron/desaparecieron. El ItemsSource no se reconstruye, así
+        /// que la selección, la columna actual y el desplazamiento de la grilla
+        /// se preservan por construcción. Se eligió este enfoque frente a
+        /// restaurar offsets tras una recarga porque DataGridRowsPresenter no
+        /// expone ILogicalScrollable accesible y el mecanismo de desplazamiento
+        /// del control no es público; la fusión es segura porque todos los
+        /// valores vienen de la carga canónica.
+        /// </summary>
+        internal void RefrescarFilasPreservandoEstado()
+        {
+            var indiceSeleccionado = GridPresupuesto.SelectedIndex;
+            var filaSeleccionada = GridPresupuesto.SelectedItem as PocBudgetRow;
+
+            List<BudgetGridRowDisplay> filasCargadas;
+            try
+            {
+                filasCargadas = _controller.LoadDisplays().ToList();
+            }
+            catch (Exception ex)
+            {
+                Log($"No se pudo recargar la grilla: {ex.Message}");
+                return;
+            }
+
+            var porConceptId = new Dictionary<int, PocBudgetRow>();
+            foreach (var fila in _rows)
+            {
+                porConceptId[fila.ConceptId] = fila;
+            }
+
+            var posiciones = new List<PocBudgetRow>();
+            foreach (var display in filasCargadas)
+            {
+                if (porConceptId.TryGetValue(display.Concepto.Id, out var existente))
+                {
+                    existente.ActualizarDesde(display);
+                    posiciones.Add(existente);
+                }
+                else
+                {
+                    var nueva = new PocBudgetRow(display);
+                    porConceptId[nueva.ConceptId] = nueva;
+                    posiciones.Add(nueva);
+                }
+            }
+
+            for (var i = _rows.Count - 1; i >= 0; i--)
+            {
+                if (!posiciones.Contains(_rows[i]))
+                {
+                    _rows.RemoveAt(i);
+                }
+            }
+
+            for (var i = 0; i < posiciones.Count; i++)
+            {
+                var objetivo = posiciones[i];
+                if (i < _rows.Count && ReferenceEquals(_rows[i], objetivo))
+                {
+                    continue;
+                }
+
+                var indiceActual = _rows.IndexOf(objetivo);
+                if (indiceActual >= 0)
+                {
+                    _rows.Move(indiceActual, i);
+                }
+                else
+                {
+                    _rows.Insert(i, objetivo);
+                }
+            }
+
+            if (filaSeleccionada is not null)
+            {
+                var indice = _rows.IndexOf(_rows.FirstOrDefault(r => r.ConceptId == filaSeleccionada.ConceptId));
+                if (indice >= 0 && indice != indiceSeleccionado)
+                {
+                    GridPresupuesto.SelectedIndex = indice;
+                }
+            }
+        }
         private void OnCellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
         {
             _editando = false;
@@ -283,16 +371,15 @@ namespace Sopro.DesktopPoc
                 {
                     Log($"La fila \"{fila.Clave}\" (tipo {fila.Tipo}, id {fila.ConceptId}) es agrupador o no tiene "
                         + "matriz; la cantidad no es editable.");
-                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
+                    Dispatcher.UIThread.Post(() => RefrescarFilasPreservandoEstado(), DispatcherPriority.Background);
                     return;
                 }
 
                 if (!PocProjectController.TryParseCantidad(editor.Text, out var cantidad))
                 {
-                    Log($"Cantidad rechazada en {fila.Clave}: \"{editor.Text}\". Solo se aceptan el "
-                        + "separador decimal y el signo de la cultura actual, sin separadores de grupo "
-                        + "ni exponente (fallo cerrado: no se guardó nada).");
-                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
+                    Log($"Cantidad rechazada en {fila.Clave}: \"{editor.Text}\". No es un número "
+                        + "válido en la cultura actual (fallo cerrado: no se guardó nada).");
+                    Dispatcher.UIThread.Post(() => RefrescarFilasPreservandoEstado(), DispatcherPriority.Background);
                     return;
                 }
 
@@ -309,14 +396,14 @@ namespace Sopro.DesktopPoc
                 {
                     Log($"La fila \"{fila.Clave}\" (tipo {fila.Tipo}, id {fila.ConceptId}) es agrupador o no tiene "
                         + "matriz; la unidad no es editable (mismo criterio que la cantidad: solo conceptos).");
-                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
+                    Dispatcher.UIThread.Post(() => RefrescarFilasPreservandoEstado(), DispatcherPriority.Background);
                     return;
                 }
 
                 if (!PocProjectController.TextoPropuestoValido(editor.Text))
                 {
                     Log($"Unidad rechazada en {fila.Clave}: vacía o solo espacios (fallo cerrado: no se guardó nada).");
-                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
+                    Dispatcher.UIThread.Post(() => RefrescarFilasPreservandoEstado(), DispatcherPriority.Background);
                     return;
                 }
 
@@ -329,7 +416,7 @@ namespace Sopro.DesktopPoc
                 {
                     Log($"Descripción rechazada en {fila.Clave}: vacía o solo espacios (fallo cerrado: "
                         + "no se guardó nada). Para dejarla en blanco usa la versión estable de escritorio.");
-                    Dispatcher.UIThread.Post(RefrescarFilas, DispatcherPriority.Background);
+                    Dispatcher.UIThread.Post(() => RefrescarFilasPreservandoEstado(), DispatcherPriority.Background);
                     return;
                 }
 
@@ -417,7 +504,7 @@ namespace Sopro.DesktopPoc
             }
             finally
             {
-                RefrescarFilas();
+                RefrescarFilasPreservandoEstado();
             }
         }
 
@@ -436,7 +523,7 @@ namespace Sopro.DesktopPoc
             }
             finally
             {
-                RefrescarFilas();
+                RefrescarFilasPreservandoEstado();
             }
         }
     }
