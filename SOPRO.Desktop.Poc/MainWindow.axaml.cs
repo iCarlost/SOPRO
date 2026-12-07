@@ -552,11 +552,12 @@ namespace Sopro.DesktopPoc
             {
                 HeaderDescripcion => "Descripcion",
                 HeaderUnidad => "Unidad",
+                HeaderCantidad => "Cantidad",
                 _ => null
             };
             if (column is null)
             {
-                Log("El pegado solo admite una columna: Descripción o Unidad.");
+                Log("El pegado solo admite una columna de Descripción, Unidad o Cantidad.");
                 return true;
             }
 
@@ -578,7 +579,9 @@ namespace Sopro.DesktopPoc
 
             try
             {
-                var result = _controller.PasteTextColumn(_rows, GridPresupuesto.SelectedIndex, column, text);
+                var result = column == "Cantidad"
+                    ? _controller.PasteQuantityColumn(_rows, GridPresupuesto.SelectedIndex, text)
+                    : _controller.PasteTextColumn(_rows, GridPresupuesto.SelectedIndex, column, text);
                 Log(result.IsCommitted
                     ? $"Pegado de {column} confirmado de forma atómica."
                     : $"Pegado rechazado ({result.Status}): {result.Message}");

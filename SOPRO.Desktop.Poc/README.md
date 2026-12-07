@@ -338,11 +338,14 @@ un hallazgo a confirmar por corrida; no una corrección.
   11.3.13 expone selección Single/Extended de filas, no selección independiente de celdas,
   por lo que la PoC no ofrece multiselección de celdas ni pretende equipararla a WinForms.
   `Ctrl+V` en la grilla admite únicamente bloques multirrenglón de
-  una columna de Descripción o Unidad, sobre filas ya persistidas. Se valida el lote completo
+  una columna de Descripción, Unidad o Cantidad, sobre filas ya persistidas. Se valida el lote completo
   con `BuildPlan`/`BuildOperations` y se escribe con un único `BudgetPasteCommand` atómico;
   no se aceptan tabs, filas destino incompatibles ni celdas omitidas. Si la normalización
-  existente cambiaría el texto (espacios en bordes), se rechaza el bloque entero. Descripción
-  puede vaciarse; Unidad vacía se rechaza. Cantidad, Clave y pegado de varias columnas siguen
+  existente cambiaría el texto (espacios en bordes), se rechaza el bloque entero. Cantidad usa
+  `TryParseCantidad` con la cultura de la vista; se rechazan vacíos, valores malformados, tabs,
+  filas agrupadoras/sin matriz y cualquier lote con una fila no válida. El decimal confirmado
+  no se toma del normalizador de `BuildOperations`: se envía directamente al comando atómico.
+  Descripción puede vaciarse; Unidad vacía se rechaza. Clave y pegado de varias columnas siguen
   fuera de alcance. `Ctrl+V` dentro del editor nativo se deja a Avalonia.
 - **Interacción de grilla: verificada en Windows con automatización real del SO, solo
   teclado** (script

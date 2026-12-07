@@ -5,6 +5,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using System.Globalization;
 using SOPRO.Application.Services;
 
 namespace Sopro.DesktopPoc
@@ -99,7 +100,7 @@ namespace Sopro.DesktopPoc
                     : $"FALLO: SelectedIndex={window.GridPresupuesto.SelectedIndex} tras Flecha Abajo";
             });
 
-            Step(ref passed, "4. Pegado textual acotado: lote, vacíos, rechazo y atomicidad", () =>
+            Step(ref passed, "4. Pegado de texto/cantidad: validación cultural, lote, vacíos y atomicidad", () =>
             {
                 var rows = controller.LoadRows();
                 var start = Enumerable.Range(0, rows.Count - 1)
@@ -177,7 +178,117 @@ namespace Sopro.DesktopPoc
                 if (!pasted || controller.LoadRows()[start].Descripcion != clipboardText)
                     return $"FALLO: Ctrl+V no pegó la celda copiada (columna={window.GridPresupuesto.CurrentColumn?.Header}, clipboard=\"{clipboardText}\", actual=\"{controller.LoadRows()[start].Descripcion}\", último log={((IEnumerable<string>)window.ListLog.ItemsSource!).LastOrDefault()})";
 
-                return "Espacios rechazados sin escritura; destinos incompatibles atómicos; vacíos según campo; lote textual confirmado; Ctrl+C/V headless comprobado"
+                var cantidadAntes = controller.LoadRows();
+                var cantidadAnterior1 = cantidadAntes[start].Concepto.Cantidad;
+                var cantidadAnterior2 = cantidadAntes[start + 1].Concepto.Cantidad;
+                var costoAnterior1 = cantidadAntes[start].Concepto.CostoDirectoTotal;
+                var costoAnterior2 = cantidadAntes[start + 1].Concepto.CostoDirectoTotal;
+                var culturaAnterior = CultureInfo.CurrentCulture;
+                var culturaUiAnterior = CultureInfo.CurrentUICulture;
+                try
+                {
+                    var esMx = CultureInfo.GetCultureInfo("es-MX");
+                    Thread.CurrentThread.CurrentCulture = esMx;
+                    Thread.CurrentThread.CurrentUICulture = esMx;
+                    window.GridPresupuesto.SelectedIndex = start;
+                    window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[4];
+                    clipboardText = "1,5\n2";
+                    window.GridPresupuesto.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var mxTrasInvalido = controller.LoadRows();
+                    if (mxTrasInvalido[start].Concepto.Cantidad != cantidadAnterior1
+                        || mxTrasInvalido[start + 1].Concepto.Cantidad != cantidadAnterior2)
+                        return "FALLO: es-MX interpretó el separador de miles/decimal ambiguo o escribió parcialmente";
+
+                    clipboardText = "1.5\n2.5";
+                    window.GridPresupuesto.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var mxValido = controller.LoadRows();
+                    if (mxValido[start].Concepto.Cantidad != 1.5m
+                        || mxValido[start + 1].Concepto.Cantidad != 2.5m)
+                        return "FALLO: pegado numérico es-MX no conservó los decimales estrictos";
+                    if (window.GridPresupuesto.SelectedIndex != start
+                        || (window.GridPresupuesto.CurrentColumn?.Header as string) != "Cantidad")
+                        return "FALLO: el pegado cambió la posición de la selección";
+                    if (mxValido[start].Concepto.CostoDirectoTotal == costoAnterior1
+                        && mxValido[start + 1].Concepto.CostoDirectoTotal == costoAnterior2)
+                        return "FALLO: el pegado de cantidad no actualizó los costos derivados";
+
+                    var esEs = CultureInfo.GetCultureInfo("es-ES");
+                    Thread.CurrentThread.CurrentCulture = esEs;
+                    Thread.CurrentThread.CurrentUICulture = esEs;
+                    clipboardText = "3,5\n4,5";
+                    window.GridPresupuesto.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var esValido = controller.LoadRows();
+                    if (esValido[start].Concepto.Cantidad != 3.5m
+                        || esValido[start + 1].Concepto.Cantidad != 4.5m)
+                        return "FALLO: pegado numérico es-ES no conservó la coma decimal";
+
+                    clipboardText = "1.5\n2,5";
+                    window.GridPresupuesto.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var esTrasInvalido = controller.LoadRows();
+                    if (esTrasInvalido[start].Concepto.Cantidad != 3.5m
+                        || esTrasInvalido[start + 1].Concepto.Cantidad != 4.5m)
+                        return "FALLO: es-ES aceptó agrupación mal formada o dejó escritura parcial";
+
+                    clipboardText = "6,5\nmal";
+                    window.GridPresupuesto.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var malformado = controller.LoadRows();
+                    if (malformado[start].Concepto.Cantidad != 3.5m
+                        || malformado[start + 1].Concepto.Cantidad != 4.5m)
+                        return "FALLO: un bloque malformado modificó filas parcialmente";
+
+                    clipboardText = "7,5\t8,5";
+                    window.GridPresupuesto.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var conTabs = controller.LoadRows();
+                    if (conTabs[start].Concepto.Cantidad != 3.5m
+                        || conTabs[start + 1].Concepto.Cantidad != 4.5m)
+                        return "FALLO: se aceptaron tabs en el pegado de Cantidad";
+
+                    clipboardText = "1,5\n\n2,5";
+                    window.GridPresupuesto.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var conVacio = controller.LoadRows();
+                    if (conVacio[start].Concepto.Cantidad != 3.5m
+                        || conVacio[start + 1].Concepto.Cantidad != 4.5m)
+                        return "FALLO: se aceptó una celda vacía o hubo escritura parcial";
+
+                    var filasActuales = controller.LoadRows();
+                    var indiceNoEditable = Enumerable.Range(0, filasActuales.Count)
+                        .FirstOrDefault(i => !filasActuales[i].EditableCantidad, -1);
+                    if (indiceNoEditable < 0)
+                        return "FALLO: fixture sin fila agrupadora/no editable para la prueba";
+                    var cantidadesAntesDeDestinoIncompatible = filasActuales
+                        .Select(r => r.Concepto.Cantidad).ToArray();
+                    window.GridPresupuesto.SelectedIndex = indiceNoEditable;
+                    window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[4];
+                    clipboardText = "1";
+                    window.GridPresupuesto.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var trasDestinoIncompatible = controller.LoadRows();
+                    if (!trasDestinoIncompatible.Select(r => r.Concepto.Cantidad)
+                        .SequenceEqual(cantidadesAntesDeDestinoIncompatible))
+                        return "FALLO: se modificó una fila agrupadora/no editable";
+                }
+                finally
+                {
+                    Thread.CurrentThread.CurrentCulture = culturaAnterior;
+                    Thread.CurrentThread.CurrentUICulture = culturaUiAnterior;
+                }
+
+                return "Texto y cantidades validados atómicamente; es-MX/es-ES conservan sus decimales; malformados, vacíos, tabs y agrupadores no escriben; totales y selección verificados; Ctrl+C/V headless comprobado"
                     + (editorShortcutTested
                         ? "; editor inline también probado"
                         : "; API headless no creó editor inline para comprobar su ruta nativa");
