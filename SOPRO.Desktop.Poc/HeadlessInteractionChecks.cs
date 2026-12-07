@@ -4,6 +4,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using SOPRO.Application.Services;
 
 namespace Sopro.DesktopPoc
@@ -37,7 +38,20 @@ namespace Sopro.DesktopPoc
             var controller = new PocProjectController(new ProjectWorkspaceService(
                 workspace,
                 Path.Combine(workspace, "DatosLocales")));
-            var window = new MainWindow(controller);
+            var clipboardText = string.Empty;
+            var clipboardReads = 0;
+            Task<string?> LeerPortapapeles()
+            {
+                clipboardReads++;
+                return Task.FromResult<string?>(clipboardText);
+            }
+            Task EscribirPortapapeles(string text)
+            {
+                clipboardText = text;
+                return Task.CompletedTask;
+            }
+
+            var window = new MainWindow(controller, LeerPortapapeles, EscribirPortapapeles);
             window.Show();
             window.Activate();
             Dispatcher.UIThread.RunJobs();
@@ -85,7 +99,91 @@ namespace Sopro.DesktopPoc
                     : $"FALLO: SelectedIndex={window.GridPresupuesto.SelectedIndex} tras Flecha Abajo";
             });
 
-            Step(ref passed, "4. Cerrar sesión por la UI y limpiar la copia", () =>
+            Step(ref passed, "4. Pegado textual acotado: lote, vacíos, rechazo y atomicidad", () =>
+            {
+                var rows = controller.LoadRows();
+                var start = Enumerable.Range(0, rows.Count - 1)
+                    .FirstOrDefault(i => rows[i].EditableCantidad && rows[i + 1].EditableCantidad, -1);
+                if (start < 0)
+                    return "FALLO: el fixture no contiene dos conceptos editables contiguos";
+
+                var before = rows.Select(r => r.Descripcion).ToArray();
+                var rejected = controller.PasteTextColumn(rows, start, "Descripcion", "texto  \nsegundo");
+                if (rejected.IsCommitted || !controller.LoadRows().Select(r => r.Descripcion).SequenceEqual(before))
+                    return "FALLO: espacios normalizados provocaron escritura o cambio";
+
+                var incompatible = controller.PasteTextColumn(rows, rows.Count - 1, "Descripcion", "primero\nsegundo");
+                if (incompatible.IsCommitted || !controller.LoadRows().Select(r => r.Descripcion).SequenceEqual(before))
+                    return "FALLO: destino incompatible no rechazó íntegramente el lote";
+
+                var emptyValue = controller.PasteTextColumn(rows, start, "Descripcion", "\nsegunda");
+                if (!emptyValue.IsCommitted)
+                    return $"FALLO: descripción vacía permitida no se confirmó ({emptyValue.Message})";
+
+                rows = controller.LoadRows();
+                var unitEmpty = controller.PasteTextColumn(rows, start, "Unidad", "\nsegunda");
+                if (unitEmpty.IsCommitted)
+                    return "FALLO: se permitió vaciar Unidad";
+
+                rows = controller.LoadRows();
+                var batch = controller.PasteTextColumn(rows, start, "Unidad", "U-test\nU-test-2");
+                if (!batch.IsCommitted)
+                    return $"FALLO: lote de Unidad no confirmado ({batch.Message})";
+
+                rows = controller.LoadRows();
+                window.RefrescarFilasPreservandoEstado();
+                window.GridPresupuesto.SelectedIndex = start + 1;
+                window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[1];
+                Dispatcher.UIThread.RunJobs();
+                window.GridPresupuesto.Focus();
+                window.KeyPress(Key.C, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                var copied = clipboardText.Length > 0;
+                if (!copied || clipboardText != rows[start + 1].Descripcion || clipboardText.Length == 0)
+                    return $"FALLO: Ctrl+C no copió el valor visible exacto (\"{clipboardText}\", columna={window.GridPresupuesto.CurrentColumn?.Header}, fila={window.GridPresupuesto.SelectedIndex}, esperada=\"{rows[start + 1].Descripcion}\", clave=\"{rows[start].Clave}\")";
+                var copiedValue = clipboardText;
+
+                var editorShortcutTested = false;
+                window.GridPresupuesto.SelectedIndex = start + 1;
+                window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[1];
+                window.GridPresupuesto.Focus();
+                _ = window.GridPresupuesto.BeginEdit();
+                Dispatcher.UIThread.RunJobs();
+                var editor = window.GridPresupuesto.GetVisualDescendants()
+                    .OfType<TextBox>()
+                    .FirstOrDefault(textBox => textBox.IsFocused);
+                if (editor is not null)
+                {
+                    clipboardText = "headless-sentinel";
+                    var readsBeforeEditorKeys = clipboardReads;
+                    window.KeyPress(Key.C, RawInputModifiers.Control);
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    if (clipboardText != "headless-sentinel" || clipboardReads != readsBeforeEditorKeys)
+                        return "FALLO: Ctrl+C/V del editor llegó a los delegados del portapapeles de la grilla";
+                    editorShortcutTested = true;
+                    window.KeyPress(Key.Escape, RawInputModifiers.None);
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                clipboardText = copiedValue;
+                window.GridPresupuesto.SelectedIndex = start;
+                window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[1];
+                Dispatcher.UIThread.RunJobs();
+                window.GridPresupuesto.Focus();
+                window.KeyPress(Key.V, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                var pasted = controller.LoadRows()[start].Descripcion == clipboardText;
+                if (!pasted || controller.LoadRows()[start].Descripcion != clipboardText)
+                    return $"FALLO: Ctrl+V no pegó la celda copiada (columna={window.GridPresupuesto.CurrentColumn?.Header}, clipboard=\"{clipboardText}\", actual=\"{controller.LoadRows()[start].Descripcion}\", último log={((IEnumerable<string>)window.ListLog.ItemsSource!).LastOrDefault()})";
+
+                return "Espacios rechazados sin escritura; destinos incompatibles atómicos; vacíos según campo; lote textual confirmado; Ctrl+C/V headless comprobado"
+                    + (editorShortcutTested
+                        ? "; editor inline también probado"
+                        : "; API headless no creó editor inline para comprobar su ruta nativa");
+            });
+
+            Step(ref passed, "5. Cerrar sesión por la UI y limpiar la copia", () =>
             {
                 window.BtnCerrar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (!EsperarHasta(() => !controller.IsSessionOpen, 15_000))
@@ -98,9 +196,9 @@ namespace Sopro.DesktopPoc
                     : "Sesión cerrada y grilla deshabilitada";
             });
 
-            Console.WriteLine("Nota: la edición inline de celdas (F2/Enter/Esc/doble clic) NO se pudo "
-                + "ejercitar en headless con la API pública de Avalonia 11.3.23; queda pendiente de "
-                + "verificación manual (ver README).");
+            Console.WriteLine("Nota: Ctrl+C/V dentro de un editor creado por BeginEdit se probó con entrada "
+                + "headless; el gesto de doble clic y la integración con el portapapeles real del sistema "
+                + "no se verificaron (ver README).");
 
             try
             {
@@ -121,7 +219,7 @@ namespace Sopro.DesktopPoc
             }
 
             Console.WriteLine(passed
-                ? "RESULTADO: OK — interacción acotada headless correcta (sin edición inline)."
+                ? "RESULTADO: OK — navegación y atajos de portapapeles headless correctos."
                 : "RESULTADO: FAIL — hay interacciones fallidas arriba.");
             return passed ? 0 : 1;
         }

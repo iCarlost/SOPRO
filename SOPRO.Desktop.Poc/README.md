@@ -28,8 +28,8 @@ SOPRO.Desktop.Poc.exe --probar-bloqueo <ruta-de-la-copia>   # 0 = rechazada (esp
 # y la readquisición tras cerrar. Validación canónica del candado en cada OS.
 SOPRO.Desktop.Poc.exe --probar-candado-actual --workspace <carpeta-temporal>
 
-# Sonda de interacción headless (ventana real en modo headless; NO ejercita edición inline,
-# ver limitaciones)
+# Sonda de interacción headless (incluye eventos reales C/V con portapapeles falso;
+# no ejercita gestos de ratón ni integración con el portapapeles del sistema)
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-interaccion --workspace <carpeta-temporal>
 
 # Preservación de estado al editar con 1000 filas (headless): siembra 1000 conceptos con el
@@ -333,9 +333,17 @@ un hallazgo a confirmar por corrida; no una corrección.
   es-MX` demuestra que 1,5 se edita y se persiste exactamente tras reabrir; la corrida
   predeterminada (cultura del equipo) sigue el flujo habitual. Corresponde a `main` a
   partir de a8ab2a1; `SOPRO.Desktop.Poc` referencía esos proyectos tal cual.
-- **Pegado deshabilitado:** el pegado de portapapeles se retiró de la PoC porque una
-  integración fiable (multirrango con `BudgetClipboardPasteService` y asignación de columnas)
-  excede el alcance del prototipo; el pegado ingenuo de una celda no era seguro.
+- **Portapapeles acotado:** `Ctrl+C` en la grilla copia el valor visible de la celda activa;
+  al editar, `Ctrl+C` y `Ctrl+V` siguen siendo del editor nativo. La API del DataGrid Avalonia
+  11.3.13 expone selección Single/Extended de filas, no selección independiente de celdas,
+  por lo que la PoC no ofrece multiselección de celdas ni pretende equipararla a WinForms.
+  `Ctrl+V` en la grilla admite únicamente bloques multirrenglón de
+  una columna de Descripción o Unidad, sobre filas ya persistidas. Se valida el lote completo
+  con `BuildPlan`/`BuildOperations` y se escribe con un único `BudgetPasteCommand` atómico;
+  no se aceptan tabs, filas destino incompatibles ni celdas omitidas. Si la normalización
+  existente cambiaría el texto (espacios en bordes), se rechaza el bloque entero. Descripción
+  puede vaciarse; Unidad vacía se rechaza. Cantidad, Clave y pegado de varias columnas siguen
+  fuera de alcance. `Ctrl+V` dentro del editor nativo se deja a Avalonia.
 - **Interacción de grilla: verificada en Windows con automatización real del SO, solo
   teclado** (script
   `UIA-ValidacionGrilla.ps1`, UIA y teclado reales sobre la GUI lanzada con
@@ -348,8 +356,8 @@ un hallazgo a confirmar por corrida; no una corrección.
   unidad se rechaza con mensaje y sin escritura; Alt+F4 cierra la app y el candado queda
   liberado. **No verificado:** Tab como confirmación, multiselección, rendimiento, ni
   ninguna corrida en Linux/macOS. La sonda `--probar-interaccion` (headless) cubre
-  ventana/sesión/carga/navegación; la edición inline no puede ejercitarse headless con la
-  API pública de Avalonia 11.3.23 (documentado arriba).
+  ventana/sesión/carga/navegación, C/V con fake clipboard y el enrutamiento de C/V en un
+  editor creado programáticamente; no verifica los gestos de ratón ni el portapapeles del SO.
 - **Cálculo intacto:** la edición de cantidad usa los mismos servicios del núcleo que la
   versión estable (recalcula P.U./Importe y agrupadores); la PoC no agrega ni altera
   aritmética. La comparación pantalla a pantalla con WinForms sobre la misma copia sigue

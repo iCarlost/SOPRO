@@ -489,6 +489,71 @@ namespace Sopro.DesktopPoc
             return new PocEditResult(result.IsCommitted, result.Status.ToString(), result.Message ?? string.Empty);
         }
 
+        public PocEditResult PasteTextColumn(
+            IReadOnlyList<PocBudgetRow> rows,
+            int startRowIndex,
+            string columnInternalName,
+            string clipboardText)
+        {
+            ArgumentNullException.ThrowIfNull(rows);
+            if (Session is null) throw new InvalidOperationException("No hay sesión abierta.");
+            if (columnInternalName is not ("Descripcion" or "Unidad"))
+                return new PocEditResult(false, "Rejected", "El pegado solo admite una columna: Descripción o Unidad.");
+
+            var plan = BudgetClipboardPasteService.BuildPlan(columnInternalName, clipboardText);
+            if (!plan.IsValid) return new PocEditResult(false, "Rejected", plan.ErrorMessage);
+            if (plan.Rows.Any(r => r.ValuesByColumn.Count != 1
+                || !r.ValuesByColumn.ContainsKey(columnInternalName)))
+                return new PocEditResult(false, "Rejected", "Pega una sola columna de texto (sin tabuladores). No se modificó nada.");
+
+            var targets = new Dictionary<int, BudgetClipboardPasteTarget?>();
+            foreach (var pasteRow in plan.Rows)
+            {
+                var index = startRowIndex + pasteRow.RowOffset;
+                if (index < 0 || index >= rows.Count)
+                    continue;
+                var row = rows[index];
+                targets[index] = new BudgetClipboardPasteTarget(
+                    index, row.Tipo, row.Clave, row.Cantidad, row.Concepto);
+            }
+
+            var operations = BudgetClipboardPasteService.BuildOperations(plan, startRowIndex, targets);
+            if (!operations.IsValid) return new PocEditResult(false, "Rejected", operations.ErrorMessage);
+            if (operations.SkippedCells != 0 || operations.Operations.Count != plan.Rows.Count)
+                return new PocEditResult(false, "Rejected", "El bloque contiene filas incompatibles o valores omitidos. No se modificó nada.");
+
+            foreach (var operation in operations.Operations)
+            {
+                var value = columnInternalName == "Descripcion" ? operation.Descripcion : operation.Unidad;
+                var original = plan.Rows.Single(r => r.RowOffset == operation.RowIndex - startRowIndex)
+                    .ValuesByColumn[columnInternalName];
+                if (value != original)
+                    return new PocEditResult(false, "Rejected",
+                        $"El pegado fue rechazado porque la normalización alteraría el texto de {columnInternalName}. No se modificó nada.");
+                if (value!.Length == 0 && columnInternalName == "Unidad")
+                    return new PocEditResult(false, "Rejected", "No se puede vaciar la Unidad mediante pegado. No se modificó nada.");
+            }
+
+            var commands = operations.Operations.Select(operation =>
+                new BudgetPasteRowCommand(
+                    operation.Target.Concept!.Id,
+                    BudgetConceptAssignmentBase.FromConcepto(operation.Target.Concept),
+                    null,
+                    operation.Descripcion,
+                    operation.Unidad,
+                    null,
+                    BudgetPasteKeyTarget.None)).ToList();
+
+            var result = BudgetPersistenceService.ExecutePasteCommand(
+                _dbContextFactory,
+                Session.DatabasePath!,
+                new BudgetPasteCommand(
+                    Session.Project.Id,
+                    BudgetProjectCalculationBase.FromProyecto(Session.Project),
+                    commands));
+            return new PocEditResult(result.IsCommitted, result.Status.ToString(), result.Message ?? result.Diagnostic ?? string.Empty);
+        }
+
         /// <summary>
         /// Sonda de candado EN ESTE MISMO PROCESO: intenta una segunda apertura de
         /// la copia mientras la sesión retiene el candado. En Windows esto

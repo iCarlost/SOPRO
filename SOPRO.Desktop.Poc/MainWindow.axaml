@@ -52,7 +52,7 @@
           <StackPanel Orientation="Horizontal" Spacing="10" Margin="14,12,14,4">
             <TextBlock Classes="poc-title" FontSize="15" Text="Presupuesto de la copia" />
             <TextBlock Classes="poc-caption" VerticalAlignment="Bottom"
-                       Text="Cantidad, Descripción y Unidad son editables (ruta ADR-0001); la visualización usa los valores canónicos de BudgetLoadService. Un clic solo selecciona; doble clic, F2 o teclear entran en edición. El pegado está deshabilitado en esta PoC." />
+                        Text="Cantidad, Descripción y Unidad son editables. Un clic selecciona; doble clic, F2 o teclear editan. Ctrl+C copia el valor visible de la celda activa. Ctrl+V admite una columna de Descripción o Unidad; no permite seleccionar varias celdas en esta PoC." />
           </StackPanel>
           <DataGrid Grid.Row="1" Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
                     AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"

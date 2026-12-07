@@ -20,21 +20,31 @@ namespace Sopro.DesktopPoc
         private readonly PocProjectController _controller = new();
         private readonly ObservableCollection<string> _log = [];
         private readonly ObservableCollection<PocBudgetRow> _rows = [];
+        private readonly Func<Task<string?>> _readClipboard;
+        private readonly Func<string, Task> _writeClipboard;
         private bool _editando;
 
         public MainWindow() : this(new PocProjectController())
         {
         }
 
-        internal MainWindow(PocProjectController controller)
+        internal MainWindow(
+            PocProjectController controller,
+            Func<Task<string?>>? readClipboard = null,
+            Func<string, Task>? writeClipboard = null)
         {
             _controller = controller;
+            _readClipboard = readClipboard ?? LeerPortapapelesAsync;
+            _writeClipboard = writeClipboard ?? EscribirPortapapelesAsync;
             InitializeComponent();
             ListLog.ItemsSource = _log;
             GridPresupuesto.ItemsSource = _rows;
             GridPresupuesto.CellEditEnding += OnCellEditEnding;
             GridPresupuesto.BeginningEdit += OnBeginningEdit;
-            GridPresupuesto.KeyDown += OnGridKeyDown;
+            GridPresupuesto.AddHandler(
+                InputElement.KeyDownEvent,
+                OnGridKeyDown,
+                RoutingStrategies.Tunnel);
 
             BtnElegirOrigen.Click += OnElegirOrigen;
             BtnPreparar.Click += OnPrepararCopia;
@@ -450,6 +460,21 @@ namespace Sopro.DesktopPoc
         /// </summary>
         private void OnGridKeyDown(object? sender, KeyEventArgs e)
         {
+            if ((e.Key is Key.C or Key.V) && e.KeyModifiers == KeyModifiers.Control)
+            {
+                // El editor conserva Ctrl+C/Ctrl+V nativos del TextBox.
+                if (_editando || GridPresupuesto.GetVisualDescendants().OfType<TextBox>().Any(t => t.IsFocused))
+                    return;
+                e.Handled = true;
+                _ = ProcesarAtajoPortapapelesAsync(e.Key, e.KeyModifiers, editorEnFoco: false);
+                return;
+            }
+
+            // No dejar que una tecla de un atajo con Ctrl llegue a la ruta que
+            // inicia edición por el primer carácter.
+            if (e.KeyModifiers.HasFlag(KeyModifiers.Control))
+                return;
+
             if (_editando || !_controller.IsSessionOpen || GridPresupuesto.CurrentColumn is null)
             {
                 return;
@@ -487,6 +512,109 @@ namespace Sopro.DesktopPoc
                     editor.CaretIndex = texto.Length;
                 }
             }
+        }
+
+        internal async Task<bool> ProcesarAtajoPortapapelesAsync(
+            Key key,
+            KeyModifiers modifiers,
+            bool editorEnFoco)
+        {
+            if (editorEnFoco || modifiers != KeyModifiers.Control
+                || key is not (Key.C or Key.V))
+                return false;
+
+            if (GridPresupuesto.CurrentColumn is null || GridPresupuesto.SelectedIndex < 0)
+                return true;
+
+            if (key == Key.C)
+            {
+                if (GridPresupuesto.SelectedItem is not PocBudgetRow selectedRow)
+                    return true;
+                var visibleValue = GetVisibleCellValue(
+                    selectedRow,
+                    (GridPresupuesto.CurrentColumn.Header as string)?.Trim());
+                if (visibleValue is not null)
+                {
+                    try
+                    {
+                        await _writeClipboard(visibleValue);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log($"No se pudo copiar la celda: {ex.Message}");
+                    }
+                }
+                return true;
+            }
+
+            var header = (GridPresupuesto.CurrentColumn.Header as string)?.Trim();
+            var column = header switch
+            {
+                HeaderDescripcion => "Descripcion",
+                HeaderUnidad => "Unidad",
+                _ => null
+            };
+            if (column is null)
+            {
+                Log("El pegado solo admite una columna: Descripción o Unidad.");
+                return true;
+            }
+
+            string? text;
+            try
+            {
+                text = await _readClipboard();
+            }
+            catch (Exception ex)
+            {
+                Log($"No se pudo leer el portapapeles: {ex.Message}");
+                return true;
+            }
+            if (string.IsNullOrEmpty(text))
+            {
+                Log("El portapapeles no contiene texto para pegar.");
+                return true;
+            }
+
+            try
+            {
+                var result = _controller.PasteTextColumn(_rows, GridPresupuesto.SelectedIndex, column, text);
+                Log(result.IsCommitted
+                    ? $"Pegado de {column} confirmado de forma atómica."
+                    : $"Pegado rechazado ({result.Status}): {result.Message}");
+                if (result.IsCommitted)
+                    RefrescarFilasPreservandoEstado();
+            }
+            catch (Exception ex)
+            {
+                Log($"No se pudo confirmar el pegado: {ex.Message}");
+            }
+            return true;
+        }
+
+        private static string? GetVisibleCellValue(PocBudgetRow row, string? header)
+            => header switch
+            {
+                "Clave" => row.Clave,
+                HeaderDescripcion => row.Descripcion,
+                HeaderUnidad => row.Unidad,
+                "Tipo" => row.Tipo,
+                HeaderCantidad => row.Cantidad,
+                "P.U." => row.PrecioUnitario,
+                "Importe" => row.Importe,
+                _ => null
+            };
+
+        private async Task<string?> LeerPortapapelesAsync()
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            return clipboard is null ? null : await clipboard.GetTextAsync();
+        }
+
+        private Task EscribirPortapapelesAsync(string text)
+        {
+            var clipboard = TopLevel.GetTopLevel(this)?.Clipboard;
+            return clipboard is null ? Task.CompletedTask : clipboard.SetTextAsync(text);
         }
 
         private void AplicarEdicionCantidad(PocBudgetRow fila, decimal cantidad, string textoOriginal)
