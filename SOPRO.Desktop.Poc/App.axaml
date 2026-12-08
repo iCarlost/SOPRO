@@ -67,5 +67,14 @@
     <Style Selector="DataGridCell.poc-numeric /template/ ContentPresenter#PART_ContentPresenter">
       <Setter Property="TextBlock.TextAlignment" Value="Right" />
     </Style>
+
+    <Style Selector="DataGridCell.poc-cell-selected">
+      <Setter Property="Background" Value="#CBE8D7" />
+    </Style>
+
+    <Style Selector="DataGridCell.poc-cell-anchor">
+      <Setter Property="BorderBrush" Value="#176B4A" />
+      <Setter Property="BorderThickness" Value="1" />
+    </Style>
   </Application.Styles>
 </Application>

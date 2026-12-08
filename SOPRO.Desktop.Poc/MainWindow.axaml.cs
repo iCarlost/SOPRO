@@ -22,6 +22,7 @@ namespace Sopro.DesktopPoc
         private readonly ObservableCollection<PocBudgetRow> _rows = [];
         private readonly Func<Task<string?>> _readClipboard;
         private readonly Func<string, Task> _writeClipboard;
+        private readonly CellSelectionBehavior _cellSelection;
         private bool _editando;
 
         public MainWindow() : this(new PocProjectController())
@@ -39,6 +40,10 @@ namespace Sopro.DesktopPoc
             InitializeComponent();
             ListLog.ItemsSource = _log;
             GridPresupuesto.ItemsSource = _rows;
+            _cellSelection = new CellSelectionBehavior(
+                GridPresupuesto,
+                row => ((PocBudgetRow)row).ConceptId.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                (row, column) => GetVisibleCellValue((PocBudgetRow)row, column));
             GridPresupuesto.CellEditEnding += OnCellEditEnding;
             GridPresupuesto.BeginningEdit += OnBeginningEdit;
             GridPresupuesto.AddHandler(
@@ -204,6 +209,7 @@ namespace Sopro.DesktopPoc
                 Log("Sesión cerrada: contexto y candado liberados.");
                 PanelInfo.IsVisible = false;
                 _rows.Clear();
+                _cellSelection.Reconcile();
             }
             catch (Exception ex)
             {
@@ -264,6 +270,7 @@ namespace Sopro.DesktopPoc
                 {
                     _rows.Add(fila);
                 }
+                _cellSelection.Reconcile();
             }
             catch (Exception ex)
             {
@@ -349,6 +356,7 @@ namespace Sopro.DesktopPoc
                 }
             }
 
+            _cellSelection.Reconcile();
             if (filaSeleccionada is not null)
             {
                 var indice = _rows.IndexOf(_rows.FirstOrDefault(r => r.ConceptId == filaSeleccionada.ConceptId));
@@ -528,6 +536,20 @@ namespace Sopro.DesktopPoc
 
             if (key == Key.C)
             {
+                var selectedTsv = _cellSelection.CopyTsv();
+                if (selectedTsv.Length > 0)
+                {
+                    try
+                    {
+                        await _writeClipboard(selectedTsv);
+                    }
+                    catch (Exception ex)
+                    {
+                        Log($"No se pudo copiar la selección: {ex.Message}");
+                    }
+                    return true;
+                }
+
                 if (GridPresupuesto.SelectedItem is not PocBudgetRow selectedRow)
                     return true;
                 var visibleValue = GetVisibleCellValue(

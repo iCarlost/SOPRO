@@ -53,6 +53,11 @@ internal static class Program
             return HeadlessInteractionChecks.Run(args);
         }
 
+        if (args.Any(a => a.Equals("--probar-seleccion-celdas", StringComparison.OrdinalIgnoreCase)))
+        {
+            return CellSelectionChecks.Run();
+        }
+
         if (args.Any(a => a.Equals("--probar-desplazamiento", StringComparison.OrdinalIgnoreCase)))
         {
             return DesplazamientoChecks.Run(args);

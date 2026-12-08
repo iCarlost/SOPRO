@@ -32,6 +32,10 @@ SOPRO.Desktop.Poc.exe --probar-candado-actual --workspace <carpeta-temporal>
 # no ejercita gestos de ratón ni integración con el portapapeles del sistema)
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-interaccion --workspace <carpeta-temporal>
 
+# Modelo lógico headless de selección (celda, rectángulo Shift, toggle Ctrl,
+# TSV con huecos/orden visual y reconciliación de datos). No valida integración visual.
+dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-seleccion-celdas
+
 # Preservación de estado al editar con 1000 filas (headless): siembra 1000 conceptos con el
 # comando canónico, posiciona en la fila 500 y verifica que confirmar/rechazar/cancelar
 # preservan fila, columna y desplazamiento
@@ -53,6 +57,21 @@ SOPRO.Desktop.Poc.exe --verificar-cantidad <ruta-de-la-copia>
 # Interfaz gráfica
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build
 ```
+
+La sonda lógica prueba identidades, rectángulos, alternancia, TSV y reconciliación. La sonda
+`--probar-interaccion` también envía eventos de puntero al pipeline headless de Avalonia contra
+celdas realizadas de la ventana de la PoC y comprueba clase visual marcada para clic, rango Shift
+2×2, Ctrl discontinuo y el texto copiado por Ctrl+C. El adaptador resuelve columna por posición
+horizontal contra los encabezados visibles, conserva solo IDs lógicos, y vuelve a aplicar clases
+a las celdas realizadas al cambiar selección, al cambiar celda actual o al desplazarse.
+
+**Límites no demostrados:** el headless no es una ventana del sistema y no valida el aspecto final
+del renderizador, captura/autoscroll durante arrastre, coordinación de doble clic/F2/tecleo con
+una selección extendida, ni reciclaje visual bajo desplazamiento prolongado/filas numerosas.
+DataGrid aún conserva su selección de filas subyacente; la selección de celdas es una capa visual
+separada. El pegado no se amplió: Ctrl+V sigue aceptando únicamente la ruta existente de una
+columna compatible y rechaza bloques TSV incompatibles de forma atómica. No se debe afirmar
+paridad completa con WinForms hasta esas verificaciones pendientes.
 
 ## Prueba de volumen sintético (headless)
 

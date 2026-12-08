@@ -100,6 +100,55 @@ namespace Sopro.DesktopPoc
                     : $"FALLO: SelectedIndex={window.GridPresupuesto.SelectedIndex} tras Flecha Abajo";
             });
 
+            Step(ref passed, "3b. Clic/Shift/Ctrl en celdas realizadas + Ctrl+C TSV", () =>
+            {
+                Dispatcher.UIThread.RunJobs();
+                var rows = window.GridPresupuesto.ItemsSource!.Cast<PocBudgetRow>().Take(2).ToArray();
+                if (rows.Length < 2)
+                    return "FALLO: se requieren dos filas para probar el rango";
+
+                void Click(PocBudgetRow row, string header, RawInputModifiers modifiers)
+                {
+                    var point = PointForCell(window, row, header);
+                    window.MouseDown(point, MouseButton.Left, modifiers);
+                    window.MouseUp(point, MouseButton.Left, modifiers);
+                    Dispatcher.UIThread.RunJobs();
+                }
+
+                Click(rows[0], "Descripción", RawInputModifiers.None);
+                var oneCellHighlighted = window.GridPresupuesto.GetVisualDescendants()
+                    .OfType<DataGridCell>().Count(cell => cell.Classes.Contains("poc-cell-selected"));
+                if (oneCellHighlighted != 1)
+                    return $"FALLO: el clic debía marcar una celda visible, marcó {oneCellHighlighted}";
+                Click(rows[1], "Unidad", RawInputModifiers.Shift);
+                var rangeHighlighted = window.GridPresupuesto.GetVisualDescendants()
+                    .OfType<DataGridCell>().Count(cell => cell.Classes.Contains("poc-cell-selected"));
+                if (rangeHighlighted != 4)
+                    return $"FALLO: el rango 2×2 debía pintar cuatro celdas realizadas, pintó {rangeHighlighted}";
+                window.GridPresupuesto.Focus();
+                window.KeyPress(Key.C, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                var expectedRange = string.Join("\n",
+                    $"{rows[0].Descripcion}\t{rows[0].Unidad}",
+                    $"{rows[1].Descripcion}\t{rows[1].Unidad}");
+                if (clipboardText != expectedRange)
+                    return $"FALLO: Shift/copy TSV; esperado \"{expectedRange}\", recibido \"{clipboardText}\"";
+
+                Click(rows[0], "Descripción", RawInputModifiers.None);
+                Click(rows[1], "Unidad", RawInputModifiers.Control);
+                var discontinuousHighlighted = window.GridPresupuesto.GetVisualDescendants()
+                    .OfType<DataGridCell>().Count(cell => cell.Classes.Contains("poc-cell-selected"));
+                if (discontinuousHighlighted != 2)
+                    return $"FALLO: Ctrl debía pintar dos celdas discontinuas, pintó {discontinuousHighlighted}";
+                window.GridPresupuesto.Focus();
+                window.KeyPress(Key.C, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                var expectedDiscontinuous = $"{rows[0].Descripcion}\t\n\t{rows[1].Unidad}";
+                return clipboardText == expectedDiscontinuous
+                    ? "Clic seleccionó una celda; Shift formó rango 2×2 y Ctrl produjo selección discontinua copiada como TSV"
+                    : $"FALLO: Ctrl/copia discontinua; esperado \"{expectedDiscontinuous}\", recibido \"{clipboardText}\"";
+            });
+
             Step(ref passed, "4. Pegado de texto/cantidad: validación cultural, lote, vacíos y atomicidad", () =>
             {
                 var rows = controller.LoadRows();
@@ -339,6 +388,34 @@ namespace Sopro.DesktopPoc
             => window.GridPresupuesto.ItemsSource is System.Collections.IEnumerable items
                 ? items.Cast<object>().Count()
                 : 0;
+
+        private static Avalonia.Point PointForCell(MainWindow window, PocBudgetRow row, string header)
+        {
+            var grid = window.GridPresupuesto;
+            var headerControl = grid.GetVisualDescendants().OfType<DataGridColumnHeader>()
+                .First(control => control.Content?.ToString() == header);
+            var headerOrigin = OffsetToTopLevel(headerControl, window);
+            var x = headerOrigin.X + headerControl.Bounds.Width / 2;
+            var cell = grid.GetVisualDescendants().OfType<DataGridCell>()
+                .First(control => ReferenceEquals(control.DataContext, row)
+                    && OffsetToTopLevel(control, window).X + control.Bounds.Width / 2 >= headerOrigin.X
+                    && OffsetToTopLevel(control, window).X + control.Bounds.Width / 2
+                        <= headerOrigin.X + headerControl.Bounds.Width);
+            var origin = OffsetToTopLevel(cell, window);
+            return new(x, origin.Y + cell.Bounds.Height / 2);
+        }
+
+        private static Avalonia.Point OffsetToTopLevel(Control control, MainWindow window)
+        {
+            var offset = new Avalonia.Point();
+            Visual? current = control;
+            while (current is not null && current != window)
+            {
+                offset += current.Bounds.Position;
+                current = current.GetVisualParent();
+            }
+            return offset;
+        }
 
         private static bool EsperarHasta(Func<bool> condicion, int timeoutMilisegundos)
         {
