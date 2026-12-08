@@ -182,6 +182,97 @@ namespace Sopro.DesktopPoc
                 }
             });
 
+            Step(ref passed, "2d. Copia/pegado TSV agrupado en es-MX y es-ES, cálculo y atomicidad", () =>
+            {
+                var grid = window.GridPresupuesto;
+                var cultureBefore = Thread.CurrentThread.CurrentCulture;
+                var uiCultureBefore = Thread.CurrentThread.CurrentUICulture;
+                try
+                {
+                    var loaded = controller.LoadRows();
+                    var start = Enumerable.Range(0, loaded.Count - 1)
+                        .FirstOrDefault(i => loaded[i].EditableCantidad && loaded[i + 1].EditableCantidad, -1);
+                    if (start < 0)
+                        return "FALLO: no hay dos filas editables contiguas para el lote";
+                    grid.SelectedIndex = start;
+                    grid.CurrentColumn = Column(window, "Descripción");
+
+                    foreach (var cultureName in new[] { "es-MX", "es-ES" })
+                    {
+                        var culture = CultureInfo.GetCultureInfo(cultureName);
+                        Thread.CurrentThread.CurrentCulture = culture;
+                        Thread.CurrentThread.CurrentUICulture = culture;
+                        var expectedQuantity = cultureName == "es-MX" ? "1,234.5" : "1.234,5";
+                        var expectedCopiedQuantity = cultureName == "es-MX" ? "1,234.5000" : "1.234,5000";
+                        clipboardText = $"Prueba {cultureName}\tm\t{expectedQuantity}";
+                        grid.Focus();
+                        window.KeyPress(Key.V, RawInputModifiers.Control);
+                        Dispatcher.UIThread.RunJobs();
+                        var seeded = controller.LoadRows();
+                        if (seeded[start].Concepto.Cantidad != 1234.5m)
+                            return $"FALLO: {cultureName} no interpretó {expectedQuantity} como 1234.5";
+
+                        window.RefrescarFilasPreservandoEstado();
+                        grid.SelectedIndex = start;
+                        ClickCell(window, start, "Descripción", RawInputModifiers.None);
+                        ClickCell(window, start, "Cantidad", RawInputModifiers.Shift);
+                        grid.Focus();
+                        window.KeyPress(Key.C, RawInputModifiers.Control);
+                        Dispatcher.UIThread.RunJobs();
+                        var copied = clipboardText;
+                        var copiedCells = copied.Split('\t');
+                        if (copiedCells.Length != 3 || copiedCells[2] != expectedCopiedQuantity
+                            || copiedCells[0] != $"Prueba {cultureName}" || copiedCells[1] != "m")
+                            return $"FALLO: copia TSV {cultureName} no conservó agrupadores/orden; recibido \"{copied}\"";
+
+                        grid.SelectedIndex = start;
+                        grid.CurrentColumn = Column(window, "Descripción");
+                        grid.Focus();
+                        window.KeyPress(Key.V, RawInputModifiers.Control);
+                        Dispatcher.UIThread.RunJobs();
+                        var pasted = controller.LoadRows();
+                        if (pasted[start].Descripcion != $"Prueba {cultureName}"
+                            || pasted[start].Unidad != "m" || pasted[start].Concepto.Cantidad != 1234.5m)
+                            return $"FALLO: pegado copiado {cultureName} no persistió las tres celdas";
+                        if (pasted[start].Concepto.CostoDirectoTotal <= 0m
+                            || pasted[start].Importe != seeded[start].Importe)
+                            return $"FALLO: {cultureName} no conservó importe/totales recalculados";
+
+                        var beforeInvalid = pasted.Select(row =>
+                            (row.Descripcion, row.Unidad, row.Concepto.Cantidad,
+                                row.Concepto.CostoDirectoTotal, row.Importe)).ToArray();
+                        clipboardText = $"Cambio parcial\tm\t2\nNo válido\tkg\t{expectedQuantity}x";
+                        grid.SelectedIndex = start;
+                        grid.CurrentColumn = Column(window, "Descripción");
+                        grid.Focus();
+                        window.KeyPress(Key.V, RawInputModifiers.Control);
+                        Dispatcher.UIThread.RunJobs();
+                        var afterInvalid = controller.LoadRows().Select(row =>
+                            (row.Descripcion, row.Unidad, row.Concepto.Cantidad,
+                                row.Concepto.CostoDirectoTotal, row.Importe)).ToArray();
+                        if (!beforeInvalid.SequenceEqual(afterInvalid))
+                            return $"FALLO: lote inválido {cultureName} dejó cambios parciales";
+                    }
+
+                    return "es-MX/es-ES: TSV copiado con agrupadores, pegado persistido con recálculo y lote inválido atómico";
+                }
+                finally
+                {
+                    Thread.CurrentThread.CurrentCulture = cultureBefore;
+                    Thread.CurrentThread.CurrentUICulture = uiCultureBefore;
+                    window.RefrescarFilasPreservandoEstado();
+                }
+
+                static void ClickCell(MainWindow target, int rowIndex, string header, RawInputModifiers modifiers)
+                {
+                    var row = target.GridPresupuesto.ItemsSource!.Cast<PocBudgetRow>().ElementAt(rowIndex);
+                    var point = PointForCell(target, row, header);
+                    target.MouseDown(point, MouseButton.Left, modifiers);
+                    target.MouseUp(point, MouseButton.Left, modifiers);
+                    Dispatcher.UIThread.RunJobs();
+                }
+            });
+
             Step(ref passed, "3. Selección y navegación por teclado (flechas)", () =>
             {
                 window.GridPresupuesto.Focus();

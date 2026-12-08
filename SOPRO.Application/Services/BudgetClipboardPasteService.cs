@@ -187,9 +187,7 @@ namespace SOPRO.Application.Services
                     }
                     if (column.Equals("Cantidad", StringComparison.OrdinalIgnoreCase))
                     {
-                        if (string.IsNullOrWhiteSpace(raw)
-                            || !decimal.TryParse(raw.Trim(), NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
-                                quantityCulture.NumberFormat, out decimal quantity) || quantity <= 0m)
+                        if (!TryParseStrictQuantity(raw, quantityCulture, out decimal quantity) || quantity <= 0m)
                         {
                             failed.ErrorMessage = $"La cantidad de la fila {rowIndex + 1} debe ser un número positivo inequívoco para {quantityCulture.Name}. No se modificó nada.";
                             return failed;
@@ -217,6 +215,87 @@ namespace SOPRO.Application.Services
             failed.IsValid = true;
             failed.Operations = operations;
             return failed;
+        }
+
+        private static bool TryParseStrictQuantity(string? raw, CultureInfo culture, out decimal quantity)
+        {
+            quantity = 0m;
+            if (string.IsNullOrWhiteSpace(raw))
+                return false;
+
+            NumberFormatInfo format = culture.NumberFormat;
+            string value = raw.Trim();
+            string sign = string.Empty;
+            if (value.StartsWith(format.NegativeSign, StringComparison.Ordinal))
+            {
+                sign = format.NegativeSign;
+                value = value[format.NegativeSign.Length..];
+            }
+            else if (value.StartsWith(format.PositiveSign, StringComparison.Ordinal))
+            {
+                sign = format.PositiveSign;
+                value = value[format.PositiveSign.Length..];
+            }
+
+            string[] decimalParts = value.Split(new[] { format.NumberDecimalSeparator }, StringSplitOptions.None);
+            if (decimalParts.Length > 2)
+                return false;
+
+            string integerPart = decimalParts[0];
+            string fractionalPart = decimalParts.Length == 2 ? decimalParts[1] : string.Empty;
+            if (fractionalPart.Length > 0 && !fractionalPart.All(char.IsDigit))
+                return false;
+
+            string groupSeparator = format.NumberGroupSeparator;
+            if (!string.IsNullOrEmpty(groupSeparator)
+                && integerPart.Contains(groupSeparator, StringComparison.Ordinal))
+            {
+                if (!HasValidGrouping(integerPart, groupSeparator, format.NumberGroupSizes))
+                    return false;
+                integerPart = integerPart.Replace(groupSeparator, string.Empty, StringComparison.Ordinal);
+            }
+
+            if (integerPart.Length > 0 && !integerPart.All(char.IsDigit))
+                return false;
+            if (integerPart.Length == 0 && fractionalPart.Length == 0)
+                return false;
+
+            string normalized = sign + integerPart
+                + (decimalParts.Length == 2 ? format.NumberDecimalSeparator + fractionalPart : string.Empty);
+            return decimal.TryParse(
+                normalized,
+                NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint,
+                format,
+                out quantity);
+        }
+
+        private static bool HasValidGrouping(string integerPart, string groupSeparator, int[] groupSizes)
+        {
+            if (groupSizes.Length == 0 || groupSizes[0] <= 0)
+                return false;
+
+            string[] groups = integerPart.Split(new[] { groupSeparator }, StringSplitOptions.None);
+            if (groups.Length < 2 || groups.Any(group => group.Length == 0 || !group.All(char.IsDigit)))
+                return false;
+
+            int sizeIndex = 0;
+            for (int index = groups.Length - 1; index > 0; index--)
+            {
+                int expectedSize = groupSizes[Math.Min(sizeIndex, groupSizes.Length - 1)];
+                if (expectedSize <= 0 || groups[index].Length != expectedSize)
+                    return false;
+
+                if (sizeIndex < groupSizes.Length - 1)
+                {
+                    int nextSize = groupSizes[sizeIndex + 1];
+                    if (nextSize == 0)
+                        return index == 1 && groups[0].Length > 0;
+                    sizeIndex++;
+                }
+            }
+
+            int leftmostSize = groupSizes[Math.Min(sizeIndex, groupSizes.Length - 1)];
+            return leftmostSize > 0 && groups[0].Length <= leftmostSize;
         }
 
         public static bool CanPasteIntoColumn(string? tipo, string? columnInternalName, bool hasKey, bool rowWillHaveKeyAfterPaste)

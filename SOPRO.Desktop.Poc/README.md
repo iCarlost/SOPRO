@@ -64,6 +64,10 @@ celdas realizadas de la ventana de la PoC y comprueba clase visual marcada para 
 2×2, Ctrl discontinuo y el texto copiado por Ctrl+C. El adaptador resuelve columna por posición
 horizontal contra los encabezados visibles, conserva solo IDs lógicos, y vuelve a aplicar clases
 a las celdas realizadas al cambiar selección, al cambiar celda actual o al desplazarse.
+También valida el reordenamiento de `DisplayIndex` al copiar/pegar TSV y un bloque
+Descripción–Unidad–Cantidad con separadores de miles de `es-MX` y `es-ES`, verificando escritura
+persistida, totales recalculados y rechazo atómico de lotes inválidos mediante el portapapeles
+simulado. No usa ventana visible ni entrada del sistema operativo.
 
 **Límites no demostrados:** el headless no es una ventana del sistema y no valida el aspecto final
 del renderizador, captura/autoscroll durante arrastre, coordinación de doble clic/F2/tecleo con

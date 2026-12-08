@@ -80,6 +80,60 @@ public class BudgetClipboardPasteOperationTests
     }
 
     [TestMethod]
+    public void StrictOperations_ValidaGruposYDecimalesSinAceptarAgrupacionMalFormada()
+    {
+        var targets = new Dictionary<int, BudgetClipboardPasteTarget?> { [0] = Target(0, "Concepto") };
+        CultureInfo culturaMx = CultureInfo.GetCultureInfo("es-MX");
+        CultureInfo culturaEs = CultureInfo.GetCultureInfo("es-ES");
+
+        Assert.AreEqual(1234.5m, StrictQuantity("1,234.5", culturaMx, targets));
+        Assert.AreEqual(1234.5m, StrictQuantity("1.234,5", culturaEs, targets));
+        Assert.AreEqual(1234567.8901m, StrictQuantity("1,234,567.8901", culturaMx, targets));
+        Assert.AreEqual(1234567.8901m, StrictQuantity("1.234.567,8901", culturaEs, targets));
+
+        Assert.IsFalse(StrictQuantityPlan("1,5", culturaMx, targets).IsValid);
+        Assert.IsFalse(StrictQuantityPlan("1.5", culturaEs, targets).IsValid);
+        Assert.IsFalse(StrictQuantityPlan("12,34.5", culturaMx, targets).IsValid);
+        Assert.IsFalse(StrictQuantityPlan("12.34,5", culturaEs, targets).IsValid);
+        Assert.IsFalse(StrictQuantityPlan("1,23,456.5", culturaMx, targets).IsValid);
+        Assert.IsFalse(StrictQuantityPlan("1.23.456,5", culturaEs, targets).IsValid);
+        Assert.IsFalse(StrictQuantityPlan("-1,234.5", culturaMx, targets).IsValid);
+    }
+
+    [TestMethod]
+    public void StrictOperations_RespetaTamanosDeGrupoTerminadosEnCeroYPatronesNoUniformes()
+    {
+        var targets = new Dictionary<int, BudgetClipboardPasteTarget?> { [0] = Target(0, "Concepto") };
+        var culturaSinAgrupacionAdicional = (CultureInfo)CultureInfo.GetCultureInfo("es-MX").Clone();
+        culturaSinAgrupacionAdicional.NumberFormat.NumberGroupSizes = new[] { 3, 0 };
+        var culturaIndia = (CultureInfo)CultureInfo.GetCultureInfo("es-MX").Clone();
+        culturaIndia.NumberFormat.NumberGroupSizes = new[] { 3, 2 };
+
+        Assert.AreEqual(1234567.5m, StrictQuantity("1234,567.5", culturaSinAgrupacionAdicional, targets));
+        Assert.IsFalse(StrictQuantityPlan("1,234,567.5", culturaSinAgrupacionAdicional, targets).IsValid);
+        Assert.AreEqual(12345678.5m, StrictQuantity("1,23,45,678.5", culturaIndia, targets));
+        Assert.IsFalse(StrictQuantityPlan("123,456,789.5", culturaIndia, targets).IsValid);
+    }
+
+    [TestMethod]
+    public void StrictOperations_CantidadInvalidaEnUnaFilaRechazaTodoElLote()
+    {
+        var plan = BudgetClipboardPasteService.BuildStrictPlan(
+            "Cantidad", "1,234.5\n12,34.5", BudgetClipboardPasteService.GetColumnOrder());
+        var targets = new Dictionary<int, BudgetClipboardPasteTarget?>
+        {
+            [0] = Target(0, "Concepto"),
+            [1] = Target(1, "Concepto")
+        };
+
+        var result = BudgetClipboardPasteService.BuildStrictOperations(
+            plan, 0, targets, BudgetClipboardPasteService.GetColumnOrder(), CultureInfo.GetCultureInfo("es-MX"));
+
+        Assert.IsFalse(result.IsValid);
+        Assert.AreEqual(0, result.Operations.Count, "El plan inválido no puede exponer una primera operación parcial.");
+    }
+
+    [TestMethod]
     public void StrictPlan_RechazaFilaVaciaPeroLegadoSigueAceptandoAnchoRecortado()
     {
         var strict = BudgetClipboardPasteService.BuildStrictPlan(
