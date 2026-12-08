@@ -62,6 +62,7 @@ namespace Sopro.DesktopPoc
             BtnReabrir.Click += OnReabrirCopia;
             BtnVerificarBloqueo.Click += OnVerificarBloqueo;
             BtnAgregarConcepto.Click += OnAgregarConcepto;
+            BtnElegirApu.Click += OnElegirApu;
 
             MostrarFixturePorDefecto();
             EstablecerEstado(preparando: false);
@@ -130,6 +131,7 @@ namespace Sopro.DesktopPoc
             BtnReabrir.IsEnabled = !preparando && !_controller.IsSessionOpen && _controller.CopyPath is not null;
             BtnVerificarBloqueo.IsEnabled = !preparando && _controller.IsSessionOpen;
             BtnAgregarConcepto.IsEnabled = !preparando && _controller.IsSessionOpen;
+            BtnElegirApu.IsEnabled = !preparando && _controller.IsSessionOpen;
             // Sin sesión abierta la grilla no admite edición: nada que guardar.
             GridPresupuesto.IsEnabled = !preparando && _controller.IsSessionOpen;
         }
@@ -318,6 +320,38 @@ namespace Sopro.DesktopPoc
                 _altaConceptoEnCurso = false;
                 EstablecerEstado(preparando: false);
             }
+        }
+
+        private async void OnElegirApu(object? sender, RoutedEventArgs e)
+        {
+            if (GridPresupuesto.SelectedItem is not PocBudgetRow destination
+                || destination.Tipo != "Concepto")
+            {
+                Log("Selecciona primero una fila de tipo Concepto como destino.");
+                return;
+            }
+
+            IReadOnlyList<PocApuOption> options;
+            try
+            {
+                options = await Task.Run(() => _controller.LoadAssignableApus(destination));
+            }
+            catch (Exception ex)
+            {
+                Log($"No se pudo cargar el catálogo APU: {ex.Message}");
+                return;
+            }
+
+            if (options.Count == 0)
+            {
+                Log("No hay matrices APU disponibles sin duplicados o conflictos para esta fila.");
+                return;
+            }
+
+            var picker = new ApuPickerWindow(options);
+            var selected = await picker.ShowDialog<PocApuOption?>(this);
+            if (selected is not null)
+                AplicarAsignacionClave(destination, selected.Clave);
         }
 
         internal void MostrarSnapshot(PocSessionSnapshot snapshot)

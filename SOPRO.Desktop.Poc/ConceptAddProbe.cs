@@ -71,6 +71,11 @@ public static class ConceptAddProbe
             AssertRejectedWithoutMutation(controller, newRow.ConceptId, Guid.NewGuid().ToString("N"));
             AssertRejectedWithoutMutation(controller, newRow.ConceptId, before[0].Clave);
             AssertRejectedWithoutMutation(controller, newRow.ConceptId, nonApuKey);
+            var choices = controller.LoadAssignableApus(newRow);
+            if (!choices.Any(option => option.Clave == apu.Value.Clave)
+                || choices.Any(option => string.Equals(option.Clave, nonApuKey, StringComparison.OrdinalIgnoreCase))
+                || choices.Any(option => string.Equals(option.Clave, before[0].Clave, StringComparison.OrdinalIgnoreCase)))
+                throw new InvalidOperationException("El selector APU incluyó una opción no elegible o excluyó la APU segura.");
             var currentNewRow = controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId);
             var assigned = controller.AssignApuByKey(currentNewRow, apu.Value.Clave);
             if (!assigned.IsCommitted || assigned.ConfirmedConceptId != newRow.ConceptId)

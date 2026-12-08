@@ -90,6 +90,12 @@ importes se obtienen de la APU y el servicio recalcula los agrupadores. No hay r
 automático; tras resultado no confirmado se recarga y se debe inspeccionar antes de
 volver a actuar.
 
+El botón **Elegir matriz APU…** ofrece un selector de solo lectura para el concepto
+seleccionado, con filtro por clave/descripción. Solo lista claves sin colisiones en el
+catálogo ni asignaciones duplicadas/conflictivas en el presupuesto. La selección vuelve
+a pasar por `AssignApuByKey`; el listado no es una ruta de escritura ni una garantía
+contra cambios concurrentes, que el comando vuelve a validar.
+
 La sonda lógica prueba identidades, rectángulos, alternancia, TSV y reconciliación. La sonda
 `--probar-interaccion` también envía eventos de puntero al pipeline headless de Avalonia contra
 celdas realizadas de la ventana de la PoC y comprueba clase visual marcada para clic, rango Shift

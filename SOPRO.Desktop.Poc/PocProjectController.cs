@@ -56,6 +56,8 @@ namespace Sopro.DesktopPoc
         public string SchemaVersion { get; }
     }
 
+    public sealed record PocApuOption(int MatrixId, string Clave, string Descripcion, string Unidad);
+
     /// <summary>
     /// Orquesta el ciclo de vida de la PoC con los servicios existentes de
     /// Application: duplicación (copia segura), ciclo de vida de proyecto
@@ -543,6 +545,56 @@ namespace Sopro.DesktopPoc
             {
                 return new PocEditResult(false, "OutcomeUnknown", ex.Message);
             }
+        }
+
+        public IReadOnlyList<PocApuOption> LoadAssignableApus(PocBudgetRow destination)
+        {
+            ArgumentNullException.ThrowIfNull(destination);
+            if (Session is null)
+                throw new InvalidOperationException("No hay sesión abierta.");
+            if (destination.Tipo != "Concepto" || destination.Concepto.EsAgrupador)
+                return Array.Empty<PocApuOption>();
+
+            using var context = _dbContextFactory.CreateReadOnly(Session.DatabasePath!);
+            var project = context.Proyectos.FirstOrDefault(p => p.Id == Session.Project.Id);
+            var current = context.ConceptosPresupuesto.FirstOrDefault(c =>
+                c.Id == destination.ConceptId && c.ProyectoId == Session.Project.Id);
+            if (project is null || current is null)
+                return Array.Empty<PocApuOption>();
+
+            var ordered = context.ConceptosPresupuesto.Where(c => c.ProyectoId == project.Id)
+                .OrderBy(c => c.Orden).ThenBy(c => c.Id).ToList();
+            var rows = ordered.Select((concept, index) => new BudgetConceptKeyRowSnapshot
+            {
+                RowIndex = index,
+                Key = concept.Clave,
+                Description = concept.Descripcion,
+                Concept = concept
+            }).ToList();
+            var currentIndex = rows.FindIndex(r => r.Concept?.Id == current.Id);
+            var matrices = context.Matrices.Where(m => m.ProyectoId == project.Id).ToList();
+            var apus = matrices
+                .GroupBy(m => m.Clave.Trim(), StringComparer.OrdinalIgnoreCase)
+                .Where(group => group.Count() == 1)
+                .Select(group => group.Single())
+                .Where(matrix => matrix.Tipo == SOPRO.Core.Entities.TipoMatriz.APU);
+
+            return apus
+                .Where(matrix => !string.IsNullOrWhiteSpace(matrix.Clave))
+                .Where(matrix =>
+                {
+                    var resolution = BudgetConceptAssignmentService.ResolveByKey(
+                        context, project, currentIndex, matrix.Clave, current, destination.Cantidad, rows);
+                    return resolution.HasAssignment
+                        && !resolution.IsInvalidMatrixTypeSelection
+                        && resolution.SourceRowIndex < 0
+                        && resolution.SourceConcept is null
+                        && resolution.Draft?.MatrizId == matrix.Id;
+                })
+                .OrderBy(matrix => matrix.Clave, StringComparer.OrdinalIgnoreCase)
+                .Select(matrix => new PocApuOption(
+                    matrix.Id, matrix.Clave, matrix.Descripcion ?? string.Empty, matrix.Unidad ?? string.Empty))
+                .ToList();
         }
 
         public PocEditResult EditQuantity(PocBudgetRow row, decimal proposedQuantity)
