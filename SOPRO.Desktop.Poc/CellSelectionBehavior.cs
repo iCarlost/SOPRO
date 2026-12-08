@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 
 namespace Sopro.DesktopPoc;
@@ -16,7 +17,11 @@ internal sealed class CellSelectionBehavior
     private readonly CellSelectionModel _model = new();
     private readonly Func<object, string> _rowId;
     private readonly Func<object, string, string?> _value;
+    private readonly DispatcherTimer _autoScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private bool _pointerDown;
+    private bool _toggleClick;
+    private IPointer? _dragPointer;
+    private Avalonia.Point _lastPointerPosition;
 
     internal CellSelectionBehavior(
         DataGrid grid,
@@ -30,7 +35,9 @@ internal sealed class CellSelectionBehavior
         grid.AddHandler(InputElement.PointerPressedEvent, OnPointerPressed, RoutingStrategies.Tunnel);
         grid.AddHandler(InputElement.PointerMovedEvent, OnPointerMoved, RoutingStrategies.Tunnel);
         grid.AddHandler(InputElement.PointerReleasedEvent, OnPointerReleased, RoutingStrategies.Tunnel);
+        grid.AddHandler(InputElement.PointerCaptureLostEvent, OnPointerCaptureLost, RoutingStrategies.Bubble);
         grid.AddHandler(ScrollViewer.ScrollChangedEvent, OnScrollChanged, RoutingStrategies.Bubble);
+        _autoScrollTimer.Tick += OnAutoScrollTick;
     }
 
     internal string CopyTsv()
@@ -65,21 +72,42 @@ internal sealed class CellSelectionBehavior
 
         var modifiers = e.KeyModifiers;
         if (modifiers.HasFlag(KeyModifiers.Control))
+        {
             _model.Toggle(address);
+            _pointerDown = true;
+            _toggleClick = true;
+            _dragPointer = e.Pointer;
+            e.Pointer.Capture(_grid);
+            RefreshRealizedCells();
+            return;
+        }
         else if (modifiers.HasFlag(KeyModifiers.Shift))
             _model.Extend(address, CurrentRows(), CurrentColumns());
         else
             _model.Select(address);
 
         _pointerDown = true;
+        _dragPointer = e.Pointer;
+        _lastPointerPosition = e.GetPosition(_grid);
+        e.Pointer.Capture(_grid);
+        UpdateAutoScroll();
         RefreshRealizedCells();
     }
 
     private void OnPointerMoved(object? sender, PointerEventArgs e)
     {
-        if (!_pointerDown || !e.GetCurrentPoint(_grid).Properties.IsLeftButtonPressed)
+        if (!_pointerDown)
             return;
-        if (TryAddress(HitCell(e.GetPosition(_grid)), out var address))
+        if (_toggleClick)
+            return;
+        if (!e.GetCurrentPoint(_grid).Properties.IsLeftButtonPressed)
+        {
+            EndDrag(releaseCapture: true);
+            return;
+        }
+        _lastPointerPosition = e.GetPosition(_grid);
+        UpdateAutoScroll();
+        if (TryAddress(HitCell(ClampToViewport(_lastPointerPosition)), out var address))
         {
             _model.Extend(address, CurrentRows(), CurrentColumns());
             RefreshRealizedCells();
@@ -88,12 +116,105 @@ internal sealed class CellSelectionBehavior
 
     private void OnPointerReleased(object? sender, PointerReleasedEventArgs e)
     {
-        _pointerDown = false;
+        if (_dragPointer != e.Pointer)
+            return;
+        EndDrag(releaseCapture: true);
     }
+
+    private void OnPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+    {
+        if (_dragPointer == e.Pointer)
+            EndDrag(releaseCapture: false);
+    }
+
+    private void EndDrag(bool releaseCapture)
+    {
+        var pointer = _dragPointer;
+        _dragPointer = null;
+        _pointerDown = false;
+        _toggleClick = false;
+        _autoScrollTimer.Stop();
+        if (releaseCapture && pointer?.Captured == _grid)
+            pointer.Capture(null);
+    }
+
+    private void UpdateAutoScroll()
+    {
+        var viewport = _grid.GetVisualDescendants().OfType<ScrollViewer>()
+            .FirstOrDefault(viewer => viewer.Bounds.Width > 0 && viewer.Bounds.Height > 0);
+        if (viewport is null)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+
+        var viewportTop = OffsetToGrid(viewport).Y;
+        if (_lastPointerPosition.Y >= viewportTop
+            && _lastPointerPosition.Y <= viewportTop + viewport.Bounds.Height)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+
+        _autoScrollTimer.Start();
+    }
+
+    private void OnAutoScrollTick(object? sender, EventArgs e)
+    {
+        if (!_pointerDown || _dragPointer?.Captured != _grid)
+        {
+            EndDrag(releaseCapture: false);
+            return;
+        }
+
+        var scrollViewer = _grid.GetVisualDescendants().OfType<ScrollViewer>()
+            .FirstOrDefault(viewer => viewer.Bounds.Width > 0 && viewer.Bounds.Height > 0);
+        if (scrollViewer is null)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+
+        var viewportOrigin = OffsetToGrid(scrollViewer);
+        var top = viewportOrigin.Y;
+        var bottom = top + scrollViewer.Bounds.Height;
+        var direction = _lastPointerPosition.Y < top ? -1
+            : _lastPointerPosition.Y > bottom ? 1 : 0;
+        if (direction == 0)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+
+        var offset = scrollViewer.Offset;
+        var nextY = Math.Clamp(offset.Y + direction * 24, 0, Math.Max(0, scrollViewer.Extent.Height - scrollViewer.Viewport.Height));
+        if (Math.Abs(nextY - offset.Y) < 0.01)
+        {
+            _autoScrollTimer.Stop();
+            return;
+        }
+
+        scrollViewer.Offset = new(offset.X, nextY);
+        var point = new Avalonia.Point(
+            Math.Clamp(_lastPointerPosition.X, 0, Math.Max(0, _grid.Bounds.Width - 1)),
+            direction < 0 ? top + 1 : bottom - 1);
+        if (TryAddress(HitCell(point), out var address))
+        {
+            _model.Extend(address, CurrentRows(), CurrentColumns());
+            RefreshRealizedCells();
+        }
+    }
+
+    private Avalonia.Point ClampToViewport(Avalonia.Point point)
+        => new(Math.Clamp(point.X, 0, Math.Max(0, _grid.Bounds.Width - 1)),
+            Math.Clamp(point.Y, 0, Math.Max(0, _grid.Bounds.Height - 1)));
 
     private void OnCurrentCellChanged(object? sender, EventArgs e)
     {
-        if (_pointerDown || _grid.SelectedItem is not { } row || _grid.CurrentColumn?.Header is not { } header)
+        if (_pointerDown
+            || _grid.GetVisualDescendants().OfType<TextBox>().Any(editor => editor.IsFocused)
+            || _grid.SelectedItem is not { } row
+            || _grid.CurrentColumn?.Header is not { } header)
             return;
         _model.Select(new(_rowId(row), header.ToString() ?? string.Empty));
         RefreshRealizedCells();

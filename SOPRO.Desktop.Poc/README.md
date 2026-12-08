@@ -64,14 +64,23 @@ celdas realizadas de la ventana de la PoC y comprueba clase visual marcada para 
 2×2, Ctrl discontinuo y el texto copiado por Ctrl+C. El adaptador resuelve columna por posición
 horizontal contra los encabezados visibles, conserva solo IDs lógicos, y vuelve a aplicar clases
 a las celdas realizadas al cambiar selección, al cambiar celda actual o al desplazarse.
+El arrastre captura el puntero mientras se mantiene pulsado; al salir por arriba/abajo del
+viewport usa `ScrollViewer.Offset` público para avanzar por pasos y extiende el rango sobre
+las filas/celdas realizadas. Soltar, perder captura o dejar de detectar el botón detiene el
+temporizador y libera la captura; un clic Ctrl alterna celdas sin iniciar un arrastre que
+borre la selección discontinua. La actualización de celda actual no reemplaza la selección
+mientras un editor de texto tiene foco.
 También valida el reordenamiento de `DisplayIndex` al copiar/pegar TSV y un bloque
 Descripción–Unidad–Cantidad con separadores de miles de `es-MX` y `es-ES`, verificando escritura
 persistida, totales recalculados y rechazo atómico de lotes inválidos mediante el portapapeles
 simulado. No usa ventana visible ni entrada del sistema operativo.
 
 **Límites no demostrados:** el headless no es una ventana del sistema y no valida el aspecto final
-del renderizador, captura/autoscroll durante arrastre, coordinación de doble clic/F2/tecleo con
-una selección extendida, ni reciclaje visual bajo desplazamiento prolongado/filas numerosas.
+del renderizador, autoscroll real durante arrastre ni reciclaje visual bajo desplazamiento
+prolongado/filas numerosas. El nuevo paso headless de arrastre solo comprueba el rango lógico
+entre celdas realizadas y que persiste tras liberar captura; no simula salida del viewport ni
+espera ticks de autoscroll. La validación visual/manual del autoscroll queda para evaluación
+del usuario. Tampoco se demuestra coordinación de doble clic/F2/tecleo con una selección extendida.
 DataGrid aún conserva su selección de filas subyacente; la selección de celdas es una capa visual
 separada. El pegado no se amplió: Ctrl+V sigue aceptando únicamente la ruta existente de una
 columna compatible y rechaza bloques TSV incompatibles de forma atómica. No se debe afirmar

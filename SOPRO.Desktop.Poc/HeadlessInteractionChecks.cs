@@ -329,9 +329,23 @@ namespace Sopro.DesktopPoc
                 window.KeyPress(Key.C, RawInputModifiers.Control);
                 Dispatcher.UIThread.RunJobs();
                 var expectedDiscontinuous = $"{rows[0].Descripcion}\t\n\t{rows[1].Unidad}";
-                return clipboardText == expectedDiscontinuous
-                    ? "Clic seleccionó una celda; Shift formó rango 2×2 y Ctrl produjo selección discontinua copiada como TSV"
-                    : $"FALLO: Ctrl/copia discontinua; esperado \"{expectedDiscontinuous}\", recibido \"{clipboardText}\"";
+                if (clipboardText != expectedDiscontinuous)
+                    return $"FALLO: Ctrl/copia discontinua; esperado \"{expectedDiscontinuous}\", recibido \"{clipboardText}\"";
+
+                var dragStart = PointForCell(window, rows[0], "Descripción");
+                var dragEnd = PointForCell(window, rows[1], "Unidad");
+                window.MouseDown(dragStart, MouseButton.Left, RawInputModifiers.None);
+                window.MouseMove(dragEnd, RawInputModifiers.LeftMouseButton);
+                Dispatcher.UIThread.RunJobs();
+                var draggedRange = window.GridPresupuesto.GetVisualDescendants().OfType<DataGridCell>()
+                    .Count(cell => cell.Classes.Contains("poc-cell-selected"));
+                window.MouseUp(dragEnd, MouseButton.Left, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                var afterRelease = window.GridPresupuesto.GetVisualDescendants().OfType<DataGridCell>()
+                    .Count(cell => cell.Classes.Contains("poc-cell-selected"));
+                return draggedRange == 4 && afterRelease == 4
+                    ? "Clic/Shift/Ctrl y arrastre entre celdas realizadas forman rangos lógicos; la selección persiste tras liberar captura"
+                    : $"FALLO: arrastre marcó {draggedRange} celdas y tras liberar quedaron {afterRelease}";
             });
 
             Step(ref passed, "4. Pegado de texto/cantidad: validación cultural, lote, vacíos y atomicidad", () =>
