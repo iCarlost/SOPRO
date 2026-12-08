@@ -28,8 +28,8 @@ SOPRO.Desktop.Poc.exe --probar-bloqueo <ruta-de-la-copia>   # 0 = rechazada (esp
 # y la readquisición tras cerrar. Validación canónica del candado en cada OS.
 SOPRO.Desktop.Poc.exe --probar-candado-actual --workspace <carpeta-temporal>
 
-# Sonda de interacción headless (incluye eventos reales C/V con portapapeles falso;
-# no ejercita gestos de ratón ni integración con el portapapeles del sistema)
+# Sonda de interacción headless (incluye flechas/Tab/Enter/Esc y eventos C/V con
+# portapapeles falso; no ejercita gestos de ratón ni integración con el sistema)
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-interaccion --workspace <carpeta-temporal>
 
 # Modelo lógico headless de selección (celda, rectángulo Shift, toggle Ctrl,
@@ -57,6 +57,26 @@ SOPRO.Desktop.Poc.exe --verificar-cantidad <ruta-de-la-copia>
 # Interfaz gráfica
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build
 ```
+
+La sonda headless valida que Derecha/Abajo cambian celda/fila y que Tab avanza a
+la siguiente columna editable. Enter y Esc se envían por el pipeline de Avalonia,
+pero la edición inline y su cancelación no se consideran verificadas por esta prueba.
+El movimiento de Tab es local a las columnas editables visibles; al llegar al extremo
+se conserva el comportamiento de foco predeterminado del control.
+
+El orden de columnas personalizado aún no se persiste desde esta PoC: el layout
+Avalonia sigue declarado en XAML y no consume las definiciones canónicas con su
+`SourceColumn`. La aplicación sí dispone del servicio de configuración y del orden
+persistido por proyecto; la PoC deberá conectarse a esas columnas canónicas antes de
+guardar reordenamientos. No se agregó persistencia alternativa.
+
+**Consultar APU…** abre un catálogo de solo lectura de las matrices APU del proyecto
+de la sesión abierta. Muestra sus componentes ordenados, el costo directo persistido
+de la matriz y los importes guardados de cada componente; no recalcula ni escribe.
+La carga usa `AsNoTracking`, filtra por `ProyectoId` y tipo APU, y sigue la selección
+de referencias por tipo indicada por `MatrixCatalogSourceMapper`. Si una referencia
+no está disponible, se identifica en pantalla en vez de inventar valores. Esta vista
+no sustituye ni invoca el flujo separado **Elegir matriz APU…**.
 
 ## Alta limitada de un concepto
 

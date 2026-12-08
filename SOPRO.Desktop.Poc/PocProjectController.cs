@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using Microsoft.EntityFrameworkCore;
 using SOPRO.Application.Contracts;
 using SOPRO.Application.Models;
 using SOPRO.Application.Models.Presupuesto;
@@ -57,6 +58,14 @@ namespace Sopro.DesktopPoc
     }
 
     public sealed record PocApuOption(int MatrixId, string Clave, string Descripcion, string Unidad);
+
+    public sealed record PocApuComponent(
+        string Tipo, string Clave, string Descripcion, string Unidad,
+        decimal Cantidad, decimal Importe);
+
+    public sealed record PocApuDetail(
+        int MatrixId, string Clave, string Descripcion, string Unidad,
+        decimal CostoDirecto, IReadOnlyList<PocApuComponent> Componentes);
 
     /// <summary>
     /// Orquesta el ciclo de vida de la PoC con los servicios existentes de
@@ -595,6 +604,63 @@ namespace Sopro.DesktopPoc
                 .Select(matrix => new PocApuOption(
                     matrix.Id, matrix.Clave, matrix.Descripcion ?? string.Empty, matrix.Unidad ?? string.Empty))
                 .ToList();
+        }
+
+        public static bool IsSameSession(ProjectSession? expected, ProjectSession? current)
+            => expected is not null && ReferenceEquals(expected, current);
+
+        public IReadOnlyList<PocApuDetail> LoadApuDetails(ProjectSession? expectedSession = null)
+        {
+            var session = expectedSession ?? Session;
+            if (session is null || !IsSameSession(session, Session))
+                throw new InvalidOperationException("Abre una sesión de proyecto para consultar matrices APU.");
+
+            using var context = _dbContextFactory.CreateReadOnly(session.DatabasePath!);
+            var matrices = context.Matrices.AsNoTracking()
+                .Where(m => m.ProyectoId == session.Project.Id && m.Tipo == SOPRO.Core.Entities.TipoMatriz.APU)
+                .Include(m => m.Componentes)
+                    .ThenInclude(c => c.Material)
+                .Include(m => m.Componentes)
+                    .ThenInclude(c => c.ManoDeObra)
+                .Include(m => m.Componentes)
+                    .ThenInclude(c => c.Maquinaria)
+                .Include(m => m.Componentes)
+                    .ThenInclude(c => c.Herramienta)
+                .Include(m => m.Componentes)
+                    .ThenInclude(c => c.Auxiliar)
+                .OrderBy(m => m.Clave)
+                .ToList();
+
+            var details = matrices.Select(matrix => new PocApuDetail(
+                matrix.Id,
+                matrix.Clave ?? string.Empty,
+                matrix.Descripcion ?? string.Empty,
+                matrix.Unidad ?? string.Empty,
+                matrix.CostoDirecto,
+                matrix.Componentes.OrderBy(component => component.Orden).Select(component =>
+                {
+                    var (type, key, description, unit) = component.TipoComponente switch
+                    {
+                        SOPRO.Core.Entities.TipoComponenteMatriz.Material => ("Material", component.Material?.Clave, component.Material?.Descripcion, component.Material?.Unidad),
+                        SOPRO.Core.Entities.TipoComponenteMatriz.ManoDeObra => ("Mano de obra", component.ManoDeObra?.Clave, component.ManoDeObra?.Descripcion, "jor"),
+                        SOPRO.Core.Entities.TipoComponenteMatriz.Maquinaria => ("Maquinaria", component.Maquinaria?.Clave, component.Maquinaria?.Descripcion, "hora"),
+                        SOPRO.Core.Entities.TipoComponenteMatriz.Herramienta => ("Herramienta", component.Herramienta?.Clave, component.Herramienta?.Descripcion, component.Herramienta?.Unidad ?? "%"),
+                        SOPRO.Core.Entities.TipoComponenteMatriz.Auxiliar => ("Auxiliar", component.Auxiliar?.Clave, component.Auxiliar?.Descripcion, component.Auxiliar?.Unidad),
+                        _ => ("Desconocido", null, null, null)
+                    };
+                    return new PocApuComponent(
+                        type,
+                        key ?? "(referencia no disponible)",
+                        description ?? "(referencia no disponible)",
+                        unit ?? string.Empty,
+                        component.Cantidad,
+                        component.Importe);
+                }).ToList())).ToList();
+
+            if (!IsSameSession(session, Session))
+                throw new InvalidOperationException("La sesión cambió durante la consulta APU; descarta el resultado y vuelve a intentarlo.");
+
+            return details;
         }
 
         public PocEditResult EditQuantity(PocBudgetRow row, decimal proposedQuantity)

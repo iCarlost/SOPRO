@@ -63,6 +63,7 @@ namespace Sopro.DesktopPoc
             BtnVerificarBloqueo.Click += OnVerificarBloqueo;
             BtnAgregarConcepto.Click += OnAgregarConcepto;
             BtnElegirApu.Click += OnElegirApu;
+            BtnConsultarApu.Click += OnConsultarApu;
 
             MostrarFixturePorDefecto();
             EstablecerEstado(preparando: false);
@@ -132,6 +133,7 @@ namespace Sopro.DesktopPoc
             BtnVerificarBloqueo.IsEnabled = !preparando && _controller.IsSessionOpen;
             BtnAgregarConcepto.IsEnabled = !preparando && _controller.IsSessionOpen;
             BtnElegirApu.IsEnabled = !preparando && _controller.IsSessionOpen;
+            BtnConsultarApu.IsEnabled = !preparando && _controller.IsSessionOpen;
             // Sin sesión abierta la grilla no admite edición: nada que guardar.
             GridPresupuesto.IsEnabled = !preparando && _controller.IsSessionOpen;
         }
@@ -352,6 +354,37 @@ namespace Sopro.DesktopPoc
             var selected = await picker.ShowDialog<PocApuOption?>(this);
             if (selected is not null)
                 AplicarAsignacionClave(destination, selected.Clave);
+        }
+
+        private async void OnConsultarApu(object? sender, RoutedEventArgs e)
+        {
+            var requestedSession = _controller.Session;
+            if (requestedSession is null)
+            {
+                Log("Abre una sesión de proyecto antes de consultar matrices APU.");
+                return;
+            }
+
+            try
+            {
+                var matrices = await Task.Run(() => _controller.LoadApuDetails(requestedSession));
+                if (!PocProjectController.IsSameSession(requestedSession, _controller.Session))
+                {
+                    Log("La sesión cambió durante la consulta; no se abrió información del proyecto anterior.");
+                    return;
+                }
+                if (matrices.Count == 0)
+                {
+                    Log("El proyecto no contiene matrices de tipo APU.");
+                    return;
+                }
+
+                await new ApuConsultationWindow(matrices).ShowDialog(this);
+            }
+            catch (Exception ex)
+            {
+                Log($"No se pudo consultar el catálogo APU: {ex.Message}");
+            }
         }
 
         internal void MostrarSnapshot(PocSessionSnapshot snapshot)
@@ -618,6 +651,28 @@ namespace Sopro.DesktopPoc
                     return;
                 e.Handled = true;
                 _ = ProcesarAtajoPortapapelesAsync(e.Key, e.KeyModifiers, editorEnFoco: false);
+                return;
+            }
+
+            if (e.Key == Key.Tab
+                && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift
+                && !_editando
+                && _controller.IsSessionOpen
+                && GridPresupuesto.SelectedIndex >= 0
+                && GridPresupuesto.CurrentColumn is { } currentColumn)
+            {
+                var columns = GridPresupuesto.Columns
+                    .Where(column => column.IsVisible && !column.IsReadOnly)
+                    .OrderBy(column => column.DisplayIndex)
+                    .ToArray();
+                var currentIndex = Array.IndexOf(columns, currentColumn);
+                var nextIndex = currentIndex + (e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
+                if (currentIndex >= 0 && nextIndex >= 0 && nextIndex < columns.Length)
+                {
+                    GridPresupuesto.CurrentColumn = columns[nextIndex];
+                    GridPresupuesto.Focus();
+                    e.Handled = true;
+                }
                 return;
             }
 

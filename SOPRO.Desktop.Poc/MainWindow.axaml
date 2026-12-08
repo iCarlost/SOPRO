@@ -53,6 +53,7 @@
             <TextBlock Classes="poc-title" FontSize="15" Text="Presupuesto de la copia" />
             <Button Name="BtnAgregarConcepto" Content="Agregar concepto al final" Padding="10,5" />
             <Button Name="BtnElegirApu" Content="Elegir matriz APU…" Padding="10,5" />
+            <Button Name="BtnConsultarApu" Content="Consultar APU…" Padding="10,5" />
             <TextBlock Classes="poc-caption" VerticalAlignment="Bottom"
                           Text="Descripción, Unidad y Cantidad son editables. Clic selecciona; Shift amplía; Ctrl alterna celdas. Ctrl+C copia la selección como TSV. Ctrl+V admite bloques contiguos Descripción–Unidad o Cantidad; se rechazan bloques que crucen columnas no editables. Doble clic, F2 o teclear editan." />
           </StackPanel>

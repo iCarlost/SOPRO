@@ -5,8 +5,11 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Microsoft.EntityFrameworkCore;
 using System.Globalization;
 using SOPRO.Application.Services;
+using SOPRO.Core.Entities;
+using SOPRO.Data.Factories;
 
 namespace Sopro.DesktopPoc
 {
@@ -59,9 +62,18 @@ namespace Sopro.DesktopPoc
 
             Check(ref passed, "1. Ventana headless creada y grilla deshabilitada sin sesión", () =>
             {
-                return window.GridPresupuesto.IsEnabled
-                    ? "FALLO: la grilla está habilitada sin sesión abierta"
-                    : "Grilla deshabilitada antes de abrir sesión";
+                var denied = false;
+                try
+                {
+                    _ = controller.LoadApuDetails();
+                }
+                catch (InvalidOperationException)
+                {
+                    denied = true;
+                }
+                return !window.GridPresupuesto.IsEnabled && denied
+                    ? "Grilla deshabilitada y consulta APU rechazada sin sesión"
+                    : $"FALLO: grilla habilitada={window.GridPresupuesto.IsEnabled}, consulta bloqueada={denied}";
             });
 
             Step(ref passed, "2. Preparar copia y abrir mediante el flujo de la UI", () =>
@@ -88,7 +100,109 @@ namespace Sopro.DesktopPoc
                 return $"Sesión abierta, {FilasVisibles(window)} filas visibles y grilla habilitada";
             });
 
-            Step(ref passed, "2b. Orden inicial de columnas", () =>
+            Step(ref passed, "2a. Navegación de teclado headless del DataGrid", () =>
+            {
+                var grid = window.GridPresupuesto;
+                var originalIndex = grid.SelectedIndex;
+                var originalColumn = grid.CurrentColumn;
+                try
+                {
+                    grid.SelectedIndex = 0;
+                    grid.CurrentColumn = grid.Columns.First();
+                    grid.Focus();
+                    window.KeyPress(Key.Right, RawInputModifiers.None);
+                    Dispatcher.UIThread.RunJobs();
+                    var rightMoved = grid.CurrentColumn?.DisplayIndex == 1;
+
+                    window.KeyPress(Key.Down, RawInputModifiers.None);
+                    Dispatcher.UIThread.RunJobs();
+                    var downMoved = grid.SelectedIndex == 1;
+                    window.KeyPress(Key.Tab, RawInputModifiers.None);
+                    Dispatcher.UIThread.RunJobs();
+                    var tabMoved = grid.CurrentColumn?.DisplayIndex == 2;
+                    window.KeyPress(Key.Tab, RawInputModifiers.Shift);
+                    Dispatcher.UIThread.RunJobs();
+                    var shiftTabMoved = grid.CurrentColumn?.DisplayIndex == 1;
+
+                    // Enter/Escape are delivered through Avalonia's headless input
+                    // pipeline. Inline editor behavior is not asserted: Avalonia
+                    // 11.3 headless cannot reliably create its editing control.
+                    window.KeyPress(Key.Enter, RawInputModifiers.None);
+                    Dispatcher.UIThread.RunJobs();
+                    window.KeyPress(Key.Escape, RawInputModifiers.None);
+                    Dispatcher.UIThread.RunJobs();
+
+                    return rightMoved && downMoved && tabMoved && shiftTabMoved
+                        ? "Flechas Derecha/Abajo y Tab/Mayús+Tab movieron celda/fila; Enter y Esc enviados (edición inline fuera de alcance)"
+                        : $"FALLO: Derecha movió={rightMoved}, Abajo movió={downMoved}, "
+                          + $"Tab movió={tabMoved}, Mayús+Tab movió={shiftTabMoved} "
+                          + $"(fila={grid.SelectedIndex}, columna={grid.CurrentColumn?.DisplayIndex})";
+                }
+                finally
+                {
+                    grid.SelectedIndex = originalIndex;
+                    if (originalColumn is not null)
+                        grid.CurrentColumn = originalColumn;
+                    Dispatcher.UIThread.RunJobs();
+                }
+            });
+
+            Step(ref passed, "2b. Consulta APU: tipos e importes guardados, solo lectura", () =>
+            {
+                var copyPath = controller.CopyPath
+                    ?? throw new InvalidOperationException("No hay copia abierta para consultar.");
+                var fixturePath = PocProjectController.FindDefaultFixturePath();
+                var beforeHash = PocProjectController.HashFileSha256(fixturePath);
+                var capturedSession = controller.Session
+                    ?? throw new InvalidOperationException("La sesión se cerró antes de consultar.");
+                var details = controller.LoadApuDetails(capturedSession);
+                controller.CloseSession();
+                controller.ReopenCopy();
+                var staleSessionRejected = false;
+                try
+                {
+                    _ = controller.LoadApuDetails(capturedSession);
+                }
+                catch (InvalidOperationException)
+                {
+                    staleSessionRejected = true;
+                }
+                var afterHash = PocProjectController.HashFileSha256(fixturePath);
+                using var context = new ProjectDbContextFactory().CreateReadOnly(copyPath);
+                var stored = context.Matrices.AsNoTracking()
+                    .Where(matrix => matrix.ProyectoId == controller.Session!.Project.Id
+                        && matrix.Tipo == TipoMatriz.APU)
+                    .OrderBy(matrix => matrix.Clave)
+                    .Select(matrix => new
+                    {
+                        matrix.Id,
+                        matrix.CostoDirecto,
+                        Amounts = matrix.Componentes.OrderBy(component => component.Orden)
+                            .Select(component => component.Importe).ToList()
+                    })
+                    .ToList();
+                var matchesStored = details.Count == stored.Count
+                    && details.All(detail =>
+                    {
+                        var source = stored.SingleOrDefault(matrix => matrix.Id == detail.MatrixId);
+                        return source is not null
+                            && detail.CostoDirecto == source.CostoDirecto
+                            && detail.Componentes.Select(component => component.Importe)
+                                .SequenceEqual(source.Amounts);
+                    });
+                var types = details.SelectMany(detail => detail.Componentes)
+                    .Select(component => component.Tipo).Distinct().OrderBy(type => type).ToArray();
+                var unchanged = string.Equals(beforeHash, afterHash, StringComparison.Ordinal);
+                return unchanged && matchesStored && details.Count > 0 && staleSessionRejected
+                    ? $"{details.Count} APU, {details.Sum(detail => detail.Componentes.Count)} componentes "
+                      + $"({string.Join(", ", types)}); costos directos e importes coinciden con SQLite "
+                      + "hash del fixture intacto y una sesión reabierta rechazó la identidad anterior"
+                    : $"FALLO: sin cambios={unchanged}, valores almacenados coinciden={matchesStored}, "
+                      + $"sesión antigua rechazada={staleSessionRejected}, APU={details.Count}, "
+                      + $"componentes={details.Sum(detail => detail.Componentes.Count)}";
+            });
+
+            Step(ref passed, "2c. Orden inicial de columnas", () =>
             {
                 string[] expected = { "Tipo", "Clave", "Descripción", "Unidad", "Cantidad", "P.U.", "Importe" };
                 string[] actual = window.GridPresupuesto.Columns
@@ -98,7 +212,7 @@ namespace Sopro.DesktopPoc
                     : $"FALLO: orden visible inesperado: {string.Join(" → ", actual)}";
             });
 
-            Step(ref passed, "2c. Reordenamiento visible: copia, pegado, barreras y límites", () =>
+            Step(ref passed, "2d. Reordenamiento visible: copia, pegado, barreras y límites", () =>
             {
                 Dispatcher.UIThread.RunJobs();
                 var grid = window.GridPresupuesto;
@@ -182,7 +296,7 @@ namespace Sopro.DesktopPoc
                 }
             });
 
-            Step(ref passed, "2d. Copia/pegado TSV agrupado en es-MX y es-ES, cálculo y atomicidad", () =>
+            Step(ref passed, "2e. Copia/pegado TSV agrupado en es-MX y es-ES, cálculo y atomicidad", () =>
             {
                 var grid = window.GridPresupuesto;
                 var cultureBefore = Thread.CurrentThread.CurrentCulture;
