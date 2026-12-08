@@ -98,6 +98,90 @@ namespace Sopro.DesktopPoc
                     : $"FALLO: orden visible inesperado: {string.Join(" → ", actual)}";
             });
 
+            Step(ref passed, "2c. Reordenamiento visible: copia, pegado, barreras y límites", () =>
+            {
+                Dispatcher.UIThread.RunJobs();
+                var grid = window.GridPresupuesto;
+                var rows = grid.ItemsSource!.Cast<PocBudgetRow>().ToArray();
+                var originalOrder = grid.Columns.OrderBy(column => column.DisplayIndex)
+                    .Select(column => column.Header?.ToString() ?? string.Empty).ToArray();
+                void SetOrder(params string[] headers)
+                {
+                    for (var i = 0; i < headers.Length; i++)
+                        Column(window, headers[i]).DisplayIndex = i;
+                    Dispatcher.UIThread.RunJobs();
+                }
+                void Click(PocBudgetRow row, string header, RawInputModifiers modifiers)
+                {
+                    var point = PointForCell(window, row, header);
+                    window.MouseDown(point, MouseButton.Left, modifiers);
+                    window.MouseUp(point, MouseButton.Left, modifiers);
+                    Dispatcher.UIThread.RunJobs();
+                }
+                try
+                {
+                    SetOrder("Unidad", "Descripción", "Tipo", "Clave", "Cantidad", "P.U.", "Importe");
+                    Click(rows[0], "Unidad", RawInputModifiers.None);
+                    Click(rows[1], "Descripción", RawInputModifiers.Shift);
+                    grid.Focus();
+                    window.KeyPress(Key.C, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var expectedCopy = $"{rows[0].Unidad}\t{rows[0].Descripcion}\n{rows[1].Unidad}\t{rows[1].Descripcion}";
+                    if (clipboardText != expectedCopy)
+                        return $"FALLO: Ctrl+C no siguió DisplayIndex; esperado \"{expectedCopy}\", recibido \"{clipboardText}\"";
+
+                    SetOrder("Descripción", "Unidad", "Cantidad", "Tipo", "Clave", "P.U.", "Importe");
+                    var start = Enumerable.Range(0, rows.Length - 1)
+                        .FirstOrDefault(i => rows[i].EditableCantidad && rows[i + 1].EditableCantidad, -1);
+                    if (start < 0)
+                        return "FALLO: no hay dos conceptos editables contiguos para el pegado";
+                    grid.SelectedIndex = start;
+                    grid.CurrentColumn = Column(window, "Descripción");
+                    clipboardText = "Reordenada A\tm\nReordenada B\tkg";
+                    grid.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var after = controller.LoadRows();
+                    if (after[start].Descripcion != "Reordenada A" || after[start].Unidad != "m"
+                        || after[start + 1].Descripcion != "Reordenada B" || after[start + 1].Unidad != "kg")
+                        return "FALLO: Ctrl+V no asignó Descripción/Unidad conforme al orden visible";
+                    if (grid.SelectedIndex != start || grid.CurrentColumn?.Header?.ToString() != "Descripción")
+                        return "FALLO: el pegado reordenado alteró fila o columna actual";
+
+                    SetOrder("Descripción", "Tipo", "Unidad", "Cantidad", "Clave", "P.U.", "Importe");
+                    grid.SelectedIndex = start;
+                    grid.CurrentColumn = Column(window, "Descripción");
+                    var beforeCrossing = controller.LoadRows()
+                        .Select(row => (row.Descripcion, row.Unidad, row.Concepto.Cantidad)).ToArray();
+                    clipboardText = "No escribir\tm\nTampoco\tkg";
+                    grid.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    var afterCrossing = controller.LoadRows()
+                        .Select(row => (row.Descripcion, row.Unidad, row.Concepto.Cantidad)).ToArray();
+                    if (!beforeCrossing.SequenceEqual(afterCrossing))
+                        return "FALLO: bloque que cruzó Tipo modificó datos";
+                    if (grid.SelectedIndex != start || grid.CurrentColumn?.Header?.ToString() != "Descripción")
+                        return "FALLO: el rechazo por columna no editable alteró la selección";
+
+                    SetOrder("Tipo", "Clave", "Descripción", "Unidad", "Cantidad", "P.U.", "Importe");
+                    var beforeEdge = controller.LoadRows().Select(row => row.Descripcion).ToArray();
+                    grid.SelectedIndex = rows.Length - 1;
+                    grid.CurrentColumn = Column(window, "Descripción");
+                    clipboardText = "límite\nfuera";
+                    grid.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    if (!beforeEdge.SequenceEqual(controller.LoadRows().Select(row => row.Descripcion)))
+                        return "FALLO: pegado fuera del límite de filas escribió parcialmente";
+                    return "DisplayIndex reordenado; TSV visual correcto, asignación preservada, barrera Tipo y límite de filas rechazados sin cambios";
+                }
+                finally
+                {
+                    SetOrder(originalOrder);
+                }
+            });
+
             Step(ref passed, "3. Selección y navegación por teclado (flechas)", () =>
             {
                 window.GridPresupuesto.Focus();

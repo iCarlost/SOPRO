@@ -643,23 +643,25 @@ namespace Sopro.DesktopPoc
             int startRowIndex,
             string startColumnInternalName,
             string clipboardText,
-            CultureInfo? culture = null)
+            CultureInfo? culture = null,
+            IReadOnlyList<string>? columnOrder = null)
         {
             ArgumentNullException.ThrowIfNull(rows);
             if (Session is null) throw new InvalidOperationException("No hay sesión abierta.");
 
-            string[] columnOrder = startColumnInternalName switch
+            string[] effectiveColumnOrder = columnOrder?.ToArray() ?? startColumnInternalName switch
             {
                 "Descripcion" => new[] { "Descripcion", "Unidad", "Cantidad" },
                 "Unidad" => new[] { "Unidad", "Cantidad" },
                 "Cantidad" => new[] { "Cantidad" },
                 _ => Array.Empty<string>()
             };
-            if (columnOrder.Length == 0)
+            if (effectiveColumnOrder.Length == 0
+                || !string.Equals(effectiveColumnOrder[0], startColumnInternalName, StringComparison.Ordinal))
                 return new PocEditResult(false, "Rejected", "El pegado no admite Clave ni columnas no editables.");
 
             var plan = BudgetClipboardPasteService.BuildStrictPlan(
-                startColumnInternalName, clipboardText, columnOrder);
+                startColumnInternalName, clipboardText, effectiveColumnOrder);
             if (!plan.IsValid)
                 return new PocEditResult(false, "Rejected", plan.ErrorMessage + " No se modificó nada.");
 
@@ -677,7 +679,7 @@ namespace Sopro.DesktopPoc
             }
 
             var operations = BudgetClipboardPasteService.BuildStrictOperations(
-                plan, startRowIndex, targets, columnOrder, culture ?? CultureInfo.CurrentCulture);
+                plan, startRowIndex, targets, effectiveColumnOrder, culture ?? CultureInfo.CurrentCulture);
             if (!operations.IsValid)
                 return new PocEditResult(false, "Rejected", operations.ErrorMessage + " No se modificó nada.");
 

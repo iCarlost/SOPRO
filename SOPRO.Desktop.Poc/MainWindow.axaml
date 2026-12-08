@@ -56,7 +56,7 @@
           </StackPanel>
           <DataGrid Grid.Row="1" Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
                     AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"
-                    CanUserReorderColumns="False"
+                     CanUserReorderColumns="True"
                     SelectionMode="Single" IsReadOnly="False" RowHeight="32">
             <DataGrid.Columns>
               <DataGridTextColumn Header="Tipo" Width="90" IsReadOnly="True"

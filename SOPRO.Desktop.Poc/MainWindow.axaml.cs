@@ -374,9 +374,7 @@ namespace Sopro.DesktopPoc
                 return;
             }
 
-            // Enrutado por encabezado (estable aunque el usuario cambie anchos o
-            // el orden interno cambie): el reordenamiento de columnas está
-            // deshabilitado en el XAML y las cabeceras son la fuente única.
+            // Enrutado por encabezado: DisplayIndex puede cambiar por reordenamiento.
             var header = (e.Column.Header as string)?.Trim();
             if (e.EditingElement is not TextBox editor)
             {
@@ -570,16 +568,15 @@ namespace Sopro.DesktopPoc
             }
 
             var header = (GridPresupuesto.CurrentColumn.Header as string)?.Trim();
-            var column = header switch
+            var orderedColumns = GridPresupuesto.Columns
+                .OrderBy(item => item.DisplayIndex)
+                .Select(item => (item.Header?.ToString() ?? string.Empty).Trim())
+                .ToArray();
+            var startIndex = Array.IndexOf(orderedColumns, header);
+            var internalColumns = orderedColumns.Skip(startIndex).Select(InternalColumnName).ToArray();
+            if (startIndex < 0 || internalColumns.Length == 0 || internalColumns[0] is null)
             {
-                HeaderDescripcion => "Descripcion",
-                HeaderUnidad => "Unidad",
-                HeaderCantidad => "Cantidad",
-                _ => null
-            };
-            if (column is null)
-            {
-                Log("El pegado solo admite una columna de Descripción, Unidad o Cantidad.");
+                Log("El pegado debe comenzar en una columna editable.");
                 return true;
             }
 
@@ -599,11 +596,20 @@ namespace Sopro.DesktopPoc
                 return true;
             }
 
+            var width = text.Split('\n').Max(line => line.TrimEnd('\r').Split('\t').Length);
+            if (width > internalColumns.Length
+                || internalColumns.Take(width).Any(column => column is null))
+            {
+                Log("Pegado rechazado: el bloque cruza una columna no editable o sale de la grilla. No se modificó nada.");
+                return true;
+            }
+
             try
             {
-                var result = _controller.PasteEditableBlock(_rows, GridPresupuesto.SelectedIndex, column, text);
+                var columns = internalColumns.Take(width).Select(column => column!).ToArray();
+                var result = _controller.PasteEditableBlock(_rows, GridPresupuesto.SelectedIndex, columns[0], text, columnOrder: columns);
                 Log(result.IsCommitted
-                    ? $"Pegado de {column} confirmado de forma atómica."
+                    ? $"Pegado de {columns[0]} confirmado de forma atómica."
                     : $"Pegado rechazado ({result.Status}): {result.Message}");
                 if (result.IsCommitted)
                     RefrescarFilasPreservandoEstado();
@@ -627,6 +633,14 @@ namespace Sopro.DesktopPoc
                 "Importe" => row.Importe,
                 _ => null
             };
+
+        private static string? InternalColumnName(string header) => header switch
+        {
+            HeaderDescripcion => "Descripcion",
+            HeaderUnidad => "Unidad",
+            HeaderCantidad => "Cantidad",
+            _ => null
+        };
 
         private async Task<string?> LeerPortapapelesAsync()
         {
