@@ -88,6 +88,16 @@ namespace Sopro.DesktopPoc
                 return $"Sesión abierta, {FilasVisibles(window)} filas visibles y grilla habilitada";
             });
 
+            Step(ref passed, "2b. Orden inicial de columnas", () =>
+            {
+                string[] expected = { "Tipo", "Clave", "Descripción", "Unidad", "Cantidad", "P.U.", "Importe" };
+                string[] actual = window.GridPresupuesto.Columns
+                    .Select(column => column.Header?.ToString() ?? string.Empty).ToArray();
+                return actual.SequenceEqual(expected)
+                    ? "Orden visible confirmado: Tipo, Clave, Descripción, Unidad, Cantidad, P.U., Importe"
+                    : $"FALLO: orden visible inesperado: {string.Join(" → ", actual)}";
+            });
+
             Step(ref passed, "3. Selección y navegación por teclado (flechas)", () =>
             {
                 window.GridPresupuesto.Focus();
@@ -157,33 +167,91 @@ namespace Sopro.DesktopPoc
                 if (start < 0)
                     return "FALLO: el fixture no contiene dos conceptos editables contiguos";
 
-                var before = rows.Select(r => r.Descripcion).ToArray();
-                var rejected = controller.PasteTextColumn(rows, start, "Descripcion", "texto  \nsegundo");
-                if (rejected.IsCommitted || !controller.LoadRows().Select(r => r.Descripcion).SequenceEqual(before))
-                    return "FALLO: espacios normalizados provocaron escritura o cambio";
+                var beforeBlock = controller.LoadRows();
+                var rectangular = controller.PasteEditableBlock(
+                    beforeBlock, start, "Descripcion", "Bloque A\tm\t1\nBloque B\tkg\t2");
+                if (!rectangular.IsCommitted)
+                    return $"FALLO: bloque rectangular Descripción–Unidad no confirmado ({rectangular.Message})";
+                var afterBlock = controller.LoadRows();
+                if (afterBlock[start].Descripcion != "Bloque A" || afterBlock[start].Unidad != "m"
+                    || afterBlock[start].Concepto.Cantidad != 1m
+                    || afterBlock[start + 1].Descripcion != "Bloque B" || afterBlock[start + 1].Unidad != "kg"
+                    || afterBlock[start + 1].Concepto.Cantidad != 2m)
+                    return "FALLO: pegado 2×3 no asignó descripción, unidad y cantidad a sus columnas";
 
-                var incompatible = controller.PasteTextColumn(rows, rows.Count - 1, "Descripcion", "primero\nsegundo");
-                if (incompatible.IsCommitted || !controller.LoadRows().Select(r => r.Descripcion).SequenceEqual(before))
+                window.RefrescarFilasPreservandoEstado();
+                window.GridPresupuesto.SelectedIndex = start;
+                window.GridPresupuesto.CurrentColumn = Column(window, "Descripción");
+                clipboardText = "Grid A\tg\t3\nGrid B\tm\t4";
+                window.GridPresupuesto.Focus();
+                window.KeyPress(Key.V, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                var afterGridPaste = controller.LoadRows();
+                if (afterGridPaste[start].Descripcion != "Grid A" || afterGridPaste[start].Unidad != "g"
+                    || afterGridPaste[start].Concepto.Cantidad != 3m
+                    || afterGridPaste[start + 1].Descripcion != "Grid B" || afterGridPaste[start + 1].Unidad != "m"
+                    || afterGridPaste[start + 1].Concepto.Cantidad != 4m)
+                    return "FALLO: Ctrl+V no pegó el bloque 2×3 contiguo Descripción–Unidad–Cantidad";
+
+                var unidadStart = controller.PasteEditableBlock(
+                    afterGridPaste, start, "Unidad", "u\t8\nu2\t9");
+                if (!unidadStart.IsCommitted)
+                    return $"FALLO: pegado contiguo Unidad→Cantidad no confirmado ({unidadStart.Message})";
+                var afterUnitStart = controller.LoadRows();
+                if (afterUnitStart[start].Unidad != "u" || afterUnitStart[start].Concepto.Cantidad != 8m
+                    || afterUnitStart[start + 1].Unidad != "u2" || afterUnitStart[start + 1].Concepto.Cantidad != 9m)
+                    return "FALLO: pegado desde Unidad no mapeó las columnas visibles Unidad→Cantidad";
+
+                var beforeCrossing = afterUnitStart.Select(r => (r.Descripcion, r.Unidad, r.Concepto.Cantidad)).ToArray();
+                var crossing = controller.PasteEditableBlock(
+                    afterUnitStart, start, "Descripcion", "No\tm\t5\tPU\nTampoco\tkg\t6\tPU");
+                var afterCrossing = controller.LoadRows();
+                if (crossing.IsCommitted
+                    || !beforeCrossing.SequenceEqual(afterCrossing.Select(r => (r.Descripcion, r.Unidad, r.Concepto.Cantidad))))
+                    return "FALLO: bloque que excede Descripción–Unidad–Cantidad no se rechazó sin cambios";
+
+                var beforeInvalidQuantity = afterCrossing.Select(r => (r.Descripcion, r.Unidad, r.Concepto.Cantidad)).ToArray();
+                var invalidQuantity = controller.PasteEditableBlock(
+                    afterCrossing, start, "Descripcion", "No escribir\tcambio\t7\nTampoco\tcambio\tno-numérico");
+                var afterInvalidQuantity = controller.LoadRows();
+                if (invalidQuantity.IsCommitted
+                    || !beforeInvalidQuantity.SequenceEqual(afterInvalidQuantity.Select(r => (r.Descripcion, r.Unidad, r.Concepto.Cantidad))))
+                    return "FALLO: cantidad inválida permitió una escritura parcial del bloque 2×3";
+
+                rows = controller.LoadRows();
+                var rejected = controller.PasteEditableBlock(rows, start, "Descripcion", "texto  \nsegundo");
+                var afterRejected = controller.LoadRows();
+                if (!rejected.IsCommitted
+                    || afterRejected[start].Descripcion != "texto  "
+                    || afterRejected[start + 1].Descripcion != "segundo")
+                    return $"FALLO: el pegado de Descripción no preservó el texto literal (status={rejected.Status}, filas={afterRejected[start].Descripcion}|{afterRejected[start + 1].Descripcion})";
+
+                rows = controller.LoadRows();
+                var beforeIncompatible = rows.Select(r => r.Descripcion).ToArray();
+                var incompatible = controller.PasteEditableBlock(rows, rows.Count - 1, "Descripcion", "primero\nsegundo");
+                var afterIncompatible = controller.LoadRows();
+                if (incompatible.IsCommitted || !afterIncompatible.Select(r => r.Descripcion).SequenceEqual(beforeIncompatible))
                     return "FALLO: destino incompatible no rechazó íntegramente el lote";
 
-                var emptyValue = controller.PasteTextColumn(rows, start, "Descripcion", "\nsegunda");
+                rows = controller.LoadRows();
+                var emptyValue = controller.PasteEditableBlock(rows, start, "Descripcion", "\tU-vacía\nsegunda\tU-segunda");
                 if (!emptyValue.IsCommitted)
                     return $"FALLO: descripción vacía permitida no se confirmó ({emptyValue.Message})";
 
                 rows = controller.LoadRows();
-                var unitEmpty = controller.PasteTextColumn(rows, start, "Unidad", "\nsegunda");
+                var unitEmpty = controller.PasteEditableBlock(rows, start, "Unidad", "\nsegunda");
                 if (unitEmpty.IsCommitted)
                     return "FALLO: se permitió vaciar Unidad";
 
                 rows = controller.LoadRows();
-                var batch = controller.PasteTextColumn(rows, start, "Unidad", "U-test\nU-test-2");
+                var batch = controller.PasteEditableBlock(rows, start, "Unidad", "U-test\nU-test-2");
                 if (!batch.IsCommitted)
                     return $"FALLO: lote de Unidad no confirmado ({batch.Message})";
 
                 rows = controller.LoadRows();
                 window.RefrescarFilasPreservandoEstado();
                 window.GridPresupuesto.SelectedIndex = start + 1;
-                window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[1];
+                window.GridPresupuesto.CurrentColumn = Column(window, "Descripción");
                 Dispatcher.UIThread.RunJobs();
                 window.GridPresupuesto.Focus();
                 window.KeyPress(Key.C, RawInputModifiers.Control);
@@ -195,7 +263,7 @@ namespace Sopro.DesktopPoc
 
                 var editorShortcutTested = false;
                 window.GridPresupuesto.SelectedIndex = start + 1;
-                window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[1];
+                window.GridPresupuesto.CurrentColumn = Column(window, "Descripción");
                 window.GridPresupuesto.Focus();
                 _ = window.GridPresupuesto.BeginEdit();
                 Dispatcher.UIThread.RunJobs();
@@ -218,7 +286,7 @@ namespace Sopro.DesktopPoc
 
                 clipboardText = copiedValue;
                 window.GridPresupuesto.SelectedIndex = start;
-                window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[1];
+                window.GridPresupuesto.CurrentColumn = Column(window, "Descripción");
                 Dispatcher.UIThread.RunJobs();
                 window.GridPresupuesto.Focus();
                 window.KeyPress(Key.V, RawInputModifiers.Control);
@@ -240,7 +308,7 @@ namespace Sopro.DesktopPoc
                     Thread.CurrentThread.CurrentCulture = esMx;
                     Thread.CurrentThread.CurrentUICulture = esMx;
                     window.GridPresupuesto.SelectedIndex = start;
-                    window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[4];
+                    window.GridPresupuesto.CurrentColumn = Column(window, "Cantidad");
                     clipboardText = "1,5\n2";
                     window.GridPresupuesto.Focus();
                     window.KeyPress(Key.V, RawInputModifiers.Control);
@@ -321,7 +389,7 @@ namespace Sopro.DesktopPoc
                     var cantidadesAntesDeDestinoIncompatible = filasActuales
                         .Select(r => r.Concepto.Cantidad).ToArray();
                     window.GridPresupuesto.SelectedIndex = indiceNoEditable;
-                    window.GridPresupuesto.CurrentColumn = window.GridPresupuesto.Columns[4];
+                    window.GridPresupuesto.CurrentColumn = Column(window, "Cantidad");
                     clipboardText = "1";
                     window.GridPresupuesto.Focus();
                     window.KeyPress(Key.V, RawInputModifiers.Control);
@@ -388,6 +456,10 @@ namespace Sopro.DesktopPoc
             => window.GridPresupuesto.ItemsSource is System.Collections.IEnumerable items
                 ? items.Cast<object>().Count()
                 : 0;
+
+        private static DataGridColumn Column(MainWindow window, string header)
+            => window.GridPresupuesto.Columns.Single(column =>
+                string.Equals(column.Header?.ToString(), header, StringComparison.Ordinal));
 
         private static Avalonia.Point PointForCell(MainWindow window, PocBudgetRow row, string header)
         {

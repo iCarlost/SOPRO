@@ -638,6 +638,69 @@ namespace Sopro.DesktopPoc
                 result.Message ?? result.Diagnostic ?? string.Empty);
         }
 
+        public PocEditResult PasteEditableBlock(
+            IReadOnlyList<PocBudgetRow> rows,
+            int startRowIndex,
+            string startColumnInternalName,
+            string clipboardText,
+            CultureInfo? culture = null)
+        {
+            ArgumentNullException.ThrowIfNull(rows);
+            if (Session is null) throw new InvalidOperationException("No hay sesión abierta.");
+
+            string[] columnOrder = startColumnInternalName switch
+            {
+                "Descripcion" => new[] { "Descripcion", "Unidad", "Cantidad" },
+                "Unidad" => new[] { "Unidad", "Cantidad" },
+                "Cantidad" => new[] { "Cantidad" },
+                _ => Array.Empty<string>()
+            };
+            if (columnOrder.Length == 0)
+                return new PocEditResult(false, "Rejected", "El pegado no admite Clave ni columnas no editables.");
+
+            var plan = BudgetClipboardPasteService.BuildStrictPlan(
+                startColumnInternalName, clipboardText, columnOrder);
+            if (!plan.IsValid)
+                return new PocEditResult(false, "Rejected", plan.ErrorMessage + " No se modificó nada.");
+
+            var targets = new Dictionary<int, BudgetClipboardPasteTarget?>();
+            foreach (var pasteRow in plan.Rows)
+            {
+                int index = startRowIndex + pasteRow.RowOffset;
+                if (index < 0 || index >= rows.Count)
+                    return new PocEditResult(false, "Rejected", $"La fila destino {index + 1} no existe. No se modificó nada.");
+                var row = rows[index];
+                if (pasteRow.ValuesByColumn.ContainsKey("Cantidad") && !row.EditableCantidad)
+                    return new PocEditResult(false, "Rejected",
+                        $"La fila {index + 1} no tiene una Cantidad editable. No se modificó nada.");
+                targets[index] = new BudgetClipboardPasteTarget(index, row.Tipo, row.Clave, row.Cantidad, row.Concepto);
+            }
+
+            var operations = BudgetClipboardPasteService.BuildStrictOperations(
+                plan, startRowIndex, targets, columnOrder, culture ?? CultureInfo.CurrentCulture);
+            if (!operations.IsValid)
+                return new PocEditResult(false, "Rejected", operations.ErrorMessage + " No se modificó nada.");
+
+            var commands = operations.Operations.Select(operation =>
+                new BudgetPasteRowCommand(
+                    operation.Target.Concept!.Id,
+                    BudgetConceptAssignmentBase.FromConcepto(operation.Target.Concept),
+                    null,
+                    operation.Descripcion,
+                    operation.Unidad,
+                    operation.Cantidad,
+                    BudgetPasteKeyTarget.None)).ToList();
+            var result = BudgetPersistenceService.ExecutePasteCommand(
+                _dbContextFactory,
+                Session.DatabasePath!,
+                new BudgetPasteCommand(
+                    Session.Project.Id,
+                    BudgetProjectCalculationBase.FromProyecto(Session.Project),
+                    commands));
+            return new PocEditResult(
+                result.IsCommitted, result.Status.ToString(), result.Message ?? result.Diagnostic ?? string.Empty);
+        }
+
         /// <summary>
         /// Sonda de candado EN ESTE MISMO PROCESO: intenta una segunda apertura de
         /// la copia mientras la sesión retiene el candado. En Windows esto

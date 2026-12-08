@@ -1,4 +1,5 @@
 using Microsoft.VisualStudio.TestTools.UnitTesting;
+using System.Globalization;
 using SOPRO.Application.Models.Presupuesto;
 using SOPRO.Application.Services;
 using SOPRO.Core.Entities;
@@ -13,6 +14,84 @@ namespace SOPRO.Tests.Services.Presupuesto;
 [TestClass]
 public class BudgetClipboardPasteOperationTests
 {
+    [TestMethod]
+    public void StrictPlan_RechazaAnchoExcesivoYFilasIrregularesSinTruncar()
+    {
+        var extra = BudgetClipboardPasteService.BuildStrictPlan(
+            "Descripcion", "D\tU\t5\tSOBRA", BudgetClipboardPasteService.GetColumnOrder());
+        var uneven = BudgetClipboardPasteService.BuildStrictPlan(
+            "Clave", "A\tB\nC", BudgetClipboardPasteService.GetColumnOrder());
+
+        Assert.IsFalse(extra.IsValid);
+        StringAssert.Contains(extra.ErrorMessage, "no se truncó");
+        Assert.IsFalse(uneven.IsValid);
+        StringAssert.Contains(uneven.ErrorMessage, "rectangular");
+    }
+
+    [TestMethod]
+    public void StrictOperations_UsaCultureExplicitaYPreservaTextoVacioYEspacios()
+    {
+        var plan = BudgetClipboardPasteService.BuildStrictPlan(
+            "Clave", " A \t\t m3 \t1.5", BudgetClipboardPasteService.GetColumnOrder());
+        var targets = new Dictionary<int, BudgetClipboardPasteTarget?>
+        {
+            [0] = Target(0, "Concepto")
+        };
+
+        var result = BudgetClipboardPasteService.BuildStrictOperations(
+            plan, 0, targets, BudgetClipboardPasteService.GetColumnOrder(), CultureInfo.GetCultureInfo("es-MX"));
+
+        Assert.IsTrue(result.IsValid, result.ErrorMessage);
+        var operation = result.Operations.Single();
+        Assert.AreEqual(" A ", operation.Clave);
+        Assert.AreEqual(string.Empty, operation.Descripcion);
+        Assert.AreEqual(" m3 ", operation.Unidad);
+        Assert.AreEqual(1.5m, operation.Cantidad);
+    }
+
+    [TestMethod]
+    public void StrictOperations_RechazaCantidadAmbiguaOSinCultureCompatibleSinOperaciones()
+    {
+        var plan = BudgetClipboardPasteService.BuildStrictPlan(
+            "Cantidad", "1,5", BudgetClipboardPasteService.GetColumnOrder());
+        var targets = new Dictionary<int, BudgetClipboardPasteTarget?> { [0] = Target(0, "Concepto") };
+
+        var result = BudgetClipboardPasteService.BuildStrictOperations(
+            plan, 0, targets, BudgetClipboardPasteService.GetColumnOrder(), CultureInfo.GetCultureInfo("es-MX"));
+
+        Assert.IsFalse(result.IsValid);
+        Assert.AreEqual(0, result.Operations.Count);
+        StringAssert.Contains(result.ErrorMessage, "No se modificó nada");
+    }
+
+    [TestMethod]
+    public void StrictOperations_RespetaSeparadorDecimalDeNumberFormatDeLaCultura()
+    {
+        var targets = new Dictionary<int, BudgetClipboardPasteTarget?> { [0] = Target(0, "Concepto") };
+        CultureInfo culturaMx = CultureInfo.GetCultureInfo("es-MX");
+        CultureInfo culturaEs = CultureInfo.GetCultureInfo("es-ES");
+
+        Assert.AreEqual(".", culturaMx.NumberFormat.NumberDecimalSeparator);
+        Assert.AreEqual(",", culturaEs.NumberFormat.NumberDecimalSeparator);
+        Assert.AreEqual(1.5m, StrictQuantity("1.5", culturaMx, targets));
+        Assert.IsFalse(StrictQuantityPlan("1,5", culturaMx, targets).IsValid);
+        Assert.AreEqual(1.5m, StrictQuantity("1,5", culturaEs, targets));
+        Assert.IsFalse(StrictQuantityPlan("1.5", culturaEs, targets).IsValid);
+    }
+
+    [TestMethod]
+    public void StrictPlan_RechazaFilaVaciaPeroLegadoSigueAceptandoAnchoRecortado()
+    {
+        var strict = BudgetClipboardPasteService.BuildStrictPlan(
+            "Clave", "A\n\nB", BudgetClipboardPasteService.GetColumnOrder());
+        var legacy = BudgetClipboardPasteService.BuildPlan("Cantidad", "1\tEXTRA");
+
+        Assert.IsFalse(strict.IsValid);
+        StringAssert.Contains(strict.ErrorMessage, "fila vacía");
+        Assert.IsTrue(legacy.IsValid, legacy.ErrorMessage);
+        Assert.AreEqual(1, legacy.Rows[0].ValuesByColumn.Count);
+    }
+
     [TestMethod]
     public void BuildOperations_DosFilasConOffset_OmiteCantidadInvalidaSinPerderElResto()
     {
@@ -183,5 +262,26 @@ public class BudgetClipboardPasteOperationTests
             currentKey,
             currentQuantity,
             conceptId > 0 ? concepto : null);
+    }
+
+    private static decimal StrictQuantity(
+        string value,
+        CultureInfo culture,
+        IReadOnlyDictionary<int, BudgetClipboardPasteTarget?> targets)
+    {
+        var result = StrictQuantityPlan(value, culture, targets);
+        Assert.IsTrue(result.IsValid, result.ErrorMessage);
+        return result.Operations.Single().Cantidad!.Value;
+    }
+
+    private static BudgetClipboardPasteOperationPlan StrictQuantityPlan(
+        string value,
+        CultureInfo culture,
+        IReadOnlyDictionary<int, BudgetClipboardPasteTarget?> targets)
+    {
+        var plan = BudgetClipboardPasteService.BuildStrictPlan(
+            "Cantidad", value, BudgetClipboardPasteService.GetColumnOrder());
+        return BudgetClipboardPasteService.BuildStrictOperations(
+            plan, 0, targets, BudgetClipboardPasteService.GetColumnOrder(), culture);
     }
 }

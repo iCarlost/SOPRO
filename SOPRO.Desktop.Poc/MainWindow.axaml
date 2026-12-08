@@ -52,13 +52,15 @@
           <StackPanel Orientation="Horizontal" Spacing="10" Margin="14,12,14,4">
             <TextBlock Classes="poc-title" FontSize="15" Text="Presupuesto de la copia" />
             <TextBlock Classes="poc-caption" VerticalAlignment="Bottom"
-                         Text="Cantidad, Descripción y Unidad son editables. Clic selecciona; Shift amplía; Ctrl alterna celdas. Ctrl+C copia la selección como TSV; Ctrl+V conserva el pegado actual de una columna. Doble clic, F2 o teclear editan." />
+                          Text="Descripción, Unidad y Cantidad son editables. Clic selecciona; Shift amplía; Ctrl alterna celdas. Ctrl+C copia la selección como TSV. Ctrl+V admite bloques contiguos Descripción–Unidad o Cantidad; se rechazan bloques que crucen columnas no editables. Doble clic, F2 o teclear editan." />
           </StackPanel>
           <DataGrid Grid.Row="1" Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
                     AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"
                     CanUserReorderColumns="False"
                     SelectionMode="Single" IsReadOnly="False" RowHeight="32">
             <DataGrid.Columns>
+              <DataGridTextColumn Header="Tipo" Width="90" IsReadOnly="True"
+                                  Binding="{Binding Tipo, Mode=OneWay}" />
               <DataGridTextColumn Header="Clave" Width="130" IsReadOnly="True"
                                   Binding="{Binding Clave, Mode=OneWay}" />
               <DataGridTemplateColumn Header="Descripción" Width="420">
@@ -87,8 +89,6 @@
                   </DataTemplate>
                 </DataGridTemplateColumn.CellEditingTemplate>
               </DataGridTemplateColumn>
-              <DataGridTextColumn Header="Tipo" Width="90" IsReadOnly="True"
-                                  Binding="{Binding Tipo, Mode=OneWay}" />
               <DataGridTemplateColumn Header="Cantidad" Width="110">
                 <DataGridTemplateColumn.CellTemplate>
                   <DataTemplate>

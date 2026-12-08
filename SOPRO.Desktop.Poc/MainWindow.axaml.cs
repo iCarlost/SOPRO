@@ -601,9 +601,7 @@ namespace Sopro.DesktopPoc
 
             try
             {
-                var result = column == "Cantidad"
-                    ? _controller.PasteQuantityColumn(_rows, GridPresupuesto.SelectedIndex, text)
-                    : _controller.PasteTextColumn(_rows, GridPresupuesto.SelectedIndex, column, text);
+                var result = _controller.PasteEditableBlock(_rows, GridPresupuesto.SelectedIndex, column, text);
                 Log(result.IsCommitted
                     ? $"Pegado de {column} confirmado de forma atómica."
                     : $"Pegado rechazado ({result.Status}): {result.Message}");
