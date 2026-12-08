@@ -73,6 +73,11 @@ internal static class Program
             return SelfCheckRunner.Run(args);
         }
 
+        if (args.Any(a => a.Equals("--probar-alta-concepto", StringComparison.OrdinalIgnoreCase)))
+        {
+            return ConceptAddProbe.Run(args);
+        }
+
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

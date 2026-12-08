@@ -10,16 +10,18 @@ namespace Sopro.DesktopPoc
 {
     public sealed class PocEditResult
     {
-        public PocEditResult(bool isCommitted, string status, string message)
+        public PocEditResult(bool isCommitted, string status, string message, int? confirmedConceptId = null)
         {
             IsCommitted = isCommitted;
             Status = status;
             Message = message;
+            ConfirmedConceptId = confirmedConceptId;
         }
 
         public bool IsCommitted { get; }
         public string Status { get; }
         public string Message { get; }
+        public int? ConfirmedConceptId { get; }
     }
 
     public sealed class PocSessionSnapshot
@@ -432,6 +434,115 @@ namespace Sopro.DesktopPoc
             }
 
             return importe;
+        }
+
+        /// <summary>
+        /// Alta explícita de un único concepto vacío al final. No reintenta: si el
+        /// resultado no confirma, la copia debe recargarse antes de continuar.
+        /// </summary>
+        public PocEditResult AddConceptAtEnd()
+        {
+            if (Session is null)
+            {
+                throw new InvalidOperationException("No hay sesión abierta.");
+            }
+
+            var command = new BudgetTypeChangeCommand(
+                Session.Project.Id, null, null, "Concepto", string.Empty, string.Empty, string.Empty);
+            try
+            {
+                var result = BudgetPersistenceService.ExecuteTypeChangeCommand(
+                    _dbContextFactory, Session.DatabasePath!, command);
+                return new PocEditResult(
+                    result.IsCommitted, result.Status.ToString(),
+                    result.Message ?? result.Diagnostic ?? string.Empty,
+                    result.IsCommitted ? result.Confirmed?.Concept.ConceptId : null);
+            }
+            catch (Exception ex)
+            {
+                return new PocEditResult(false, "OutcomeUnknown", ex.Message);
+            }
+        }
+
+        public PocEditResult AssignApuByKey(PocBudgetRow row, string proposedKey)
+        {
+            ArgumentNullException.ThrowIfNull(row);
+            if (Session is null)
+                throw new InvalidOperationException("No hay sesión abierta.");
+
+            var key = proposedKey?.Trim() ?? string.Empty;
+            if (key.Length == 0)
+                return new PocEditResult(false, "Rejected", "La clave no puede estar vacía.");
+            if (row.Tipo != "Concepto" || row.Concepto.EsAgrupador)
+                return new PocEditResult(false, "Rejected", "Solo se puede cambiar la clave de un concepto.");
+
+            using var context = _dbContextFactory.CreateReadOnly(Session.DatabasePath!);
+            var project = context.Proyectos.FirstOrDefault(p => p.Id == Session.Project.Id);
+            var current = context.ConceptosPresupuesto.FirstOrDefault(c =>
+                c.Id == row.ConceptId && c.ProyectoId == Session.Project.Id);
+            if (project is null || current is null)
+                return new PocEditResult(false, "Conflict", "El proyecto o concepto ya no existe; recarga la grilla.");
+
+            var ordered = context.ConceptosPresupuesto
+                .Where(c => c.ProyectoId == project.Id)
+                .OrderBy(c => c.Orden).ThenBy(c => c.Id).ToList();
+            var keyRows = ordered.Select((concept, index) => new BudgetConceptKeyRowSnapshot
+            {
+                RowIndex = index,
+                Key = concept.Clave,
+                Description = concept.Descripcion,
+                Concept = concept
+            }).ToList();
+            var rowIndex = keyRows.FindIndex(r => r.Concept?.Id == current.Id);
+            var resolution = BudgetConceptAssignmentService.ResolveByKey(
+                context, project, rowIndex, key, current, row.Cantidad, keyRows);
+            if (resolution.IsInvalidMatrixTypeSelection)
+                return new PocEditResult(false, "Rejected",
+                    resolution.InvalidSelectionMessage ?? "Solo se puede asignar una matriz APU.");
+            if (!resolution.HasAssignment || resolution.Draft is null)
+                return new PocEditResult(false, "Rejected",
+                    "La clave no corresponde a una matriz APU disponible ni a una asignación permitida.");
+            if (resolution.SourceRowIndex >= 0 || resolution.SourceConcept is not null)
+                return new PocEditResult(false, "Rejected",
+                    "La clave ya pertenece a otro concepto. El reemplazo requiere confirmación y no está disponible en esta PoC.");
+            if (resolution.Draft.MatrizId is not int matrixId)
+                return new PocEditResult(false, "Rejected", "La clave no resolvió una matriz APU.");
+
+            var matricesCoincidentes = context.Matrices
+                .Where(m => m.ProyectoId == project.Id && m.Clave != null)
+                .AsEnumerable()
+                .Where(m => string.Equals(m.Clave.Trim(), key, StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            if (matricesCoincidentes.Count != 1)
+                return new PocEditResult(false, "Rejected",
+                    "La clave no identifica una única matriz; no se modificó el concepto.");
+            var matrix = matricesCoincidentes[0];
+            if (matrix.Id != matrixId || matrix.Tipo != SOPRO.Core.Entities.TipoMatriz.APU)
+                return new PocEditResult(false, "Rejected", "La matriz APU ya no está disponible; no se modificó el concepto.");
+
+            var quantity = current.Cantidad > 0m ? current.Cantidad : 1m;
+            var command = BudgetMatrixAssignmentCommand.ForExistingRow(
+                project.Id,
+                current.Id,
+                BudgetProjectCalculationBase.FromProyecto(project),
+                BudgetConceptAssignmentBase.FromConcepto(current),
+                BudgetAssignmentTarget.ForMatrix(matrix.Id, BudgetMatrixAssignmentBase.FromMatriz(matrix)),
+                key,
+                null,
+                null,
+                quantity);
+            try
+            {
+                var result = BudgetPersistenceService.ExecuteMatrixAssignmentCommand(
+                    _dbContextFactory, Session.DatabasePath!, command);
+                return new PocEditResult(result.IsCommitted, result.Status.ToString(),
+                    result.Message ?? result.Diagnostic ?? string.Empty,
+                    result.IsCommitted ? result.Confirmed?.Concept.ConceptId : null);
+            }
+            catch (Exception ex)
+            {
+                return new PocEditResult(false, "OutcomeUnknown", ex.Message);
+            }
         }
 
         public PocEditResult EditQuantity(PocBudgetRow row, decimal proposedQuantity)

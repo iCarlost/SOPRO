@@ -58,6 +58,38 @@ SOPRO.Desktop.Poc.exe --verificar-cantidad <ruta-de-la-copia>
 dotnet run --project SOPRO.Desktop.Poc -c Release --no-build
 ```
 
+## Alta limitada de un concepto
+
+La acción **Agregar concepto al final** usa una sola vez `BudgetTypeChangeCommand` /
+`ExecuteTypeChangeCommand`, el mismo comando de alta de fila nueva usado por WinForms.
+La fila se crea al final (`Orden = max + 1`) con tipo `Concepto` y descripción/unidad
+vacías. No crea ni asigna una matriz; esos datos deberán completarse después. Si el
+resultado no se confirma, la PoC recarga y advierte que se verifique el resultado antes
+de volver a actuar. No hay reintento automático ni garantía contra duplicados si el
+resultado del primer intento fue incierto.
+
+Prueba de persistencia headless sobre copia temporal del fixture (sin GUI ni entrada del
+sistema):
+
+```powershell
+dotnet run --project SOPRO.Desktop.Poc -c Release --no-build -- --probar-alta-concepto
+```
+
+Comprueba una sola inserción, `Orden = max + 1`, reapertura, totales visuales y hash
+intacto del fixture. No prueba selección/scroll visual de la grilla ni los campos que
+el usuario complete después.
+
+En la fila de concepto también se puede editar **Clave** para asignar una matriz APU
+existente. La PoC vuelve a resolver la clave contra una lectura nueva mediante
+`BudgetConceptAssignmentService.ResolveByKey` y persiste solo con
+`ExecuteMatrixAssignmentCommand`. Acepta únicamente una APU inequívoca sin conflicto;
+rechaza claves desconocidas, no-APU, duplicadas en el presupuesto o ambiguas en el
+catálogo, sin reemplazar conceptos ni crear matrices. Una fila con cantidad cero recibe
+cantidad inicial 1; si ya tenía cantidad positiva, se conserva. Descripción, unidad e
+importes se obtienen de la APU y el servicio recalcula los agrupadores. No hay reintento
+automático; tras resultado no confirmado se recarga y se debe inspeccionar antes de
+volver a actuar.
+
 La sonda lógica prueba identidades, rectángulos, alternancia, TSV y reconciliación. La sonda
 `--probar-interaccion` también envía eventos de puntero al pipeline headless de Avalonia contra
 celdas realizadas de la ventana de la PoC y comprueba clase visual marcada para clic, rango Shift

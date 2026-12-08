@@ -16,6 +16,7 @@ namespace Sopro.DesktopPoc
         private const string HeaderDescripcion = "Descripción";
         private const string HeaderCantidad = "Cantidad";
         private const string HeaderUnidad = "Unidad";
+        private const string HeaderClave = "Clave";
 
         private readonly PocProjectController _controller = new();
         private readonly ObservableCollection<string> _log = [];
@@ -24,6 +25,10 @@ namespace Sopro.DesktopPoc
         private readonly Func<string, Task> _writeClipboard;
         private readonly CellSelectionBehavior _cellSelection;
         private bool _editando;
+        private bool _altaConceptoEnCurso;
+
+        internal static bool DebeCancelarCierre(bool escrituraPresupuestoEnCurso)
+            => escrituraPresupuestoEnCurso;
 
         public MainWindow() : this(new PocProjectController())
         {
@@ -56,6 +61,7 @@ namespace Sopro.DesktopPoc
             BtnCerrar.Click += OnCerrarSesion;
             BtnReabrir.Click += OnReabrirCopia;
             BtnVerificarBloqueo.Click += OnVerificarBloqueo;
+            BtnAgregarConcepto.Click += OnAgregarConcepto;
 
             MostrarFixturePorDefecto();
             EstablecerEstado(preparando: false);
@@ -64,6 +70,13 @@ namespace Sopro.DesktopPoc
 
         protected override void OnClosing(WindowClosingEventArgs e)
         {
+            if (DebeCancelarCierre(_altaConceptoEnCurso))
+            {
+                e.Cancel = true;
+                Log("No se puede cerrar la ventana mientras se agrega un concepto. Espera a que termine la operación.");
+                return;
+            }
+
             // El cierre de la ventana cierra la sesión: libera contexto y candado
             // y evita dejar el proyecto bloqueado o con residuos en el workspace.
             try
@@ -116,6 +129,7 @@ namespace Sopro.DesktopPoc
             BtnCerrar.IsEnabled = !preparando && _controller.IsSessionOpen;
             BtnReabrir.IsEnabled = !preparando && !_controller.IsSessionOpen && _controller.CopyPath is not null;
             BtnVerificarBloqueo.IsEnabled = !preparando && _controller.IsSessionOpen;
+            BtnAgregarConcepto.IsEnabled = !preparando && _controller.IsSessionOpen;
             // Sin sesión abierta la grilla no admite edición: nada que guardar.
             GridPresupuesto.IsEnabled = !preparando && _controller.IsSessionOpen;
         }
@@ -250,6 +264,62 @@ namespace Sopro.DesktopPoc
                 + "La verificación entre procesos corresponde a la sonda --probar-bloqueo del selfcheck.");
         }
 
+        private async void OnAgregarConcepto(object? sender, RoutedEventArgs e)
+        {
+            _altaConceptoEnCurso = true;
+            EstablecerEstado(preparando: true);
+            try
+            {
+                var result = await Task.Run(_controller.AddConceptAtEnd);
+                var recargaCorrecta = RefrescarFilas();
+                if (!recargaCorrecta)
+                {
+                    Log("No se pudo recargar la grilla tras el alta. La sesión sigue abierta; "
+                        + "intenta una recarga cuando sea posible.");
+                    return;
+                }
+
+                if (result.IsCommitted)
+                {
+                    var added = result.ConfirmedConceptId is int id
+                        ? _rows.FirstOrDefault(row => row.ConceptId == id)
+                        : null;
+                    if (added is not null)
+                    {
+                        GridPresupuesto.SelectedItem = added;
+                        GridPresupuesto.CurrentColumn = GridPresupuesto.Columns.FirstOrDefault();
+                        GridPresupuesto.ScrollIntoView(added, GridPresupuesto.Columns.FirstOrDefault());
+                    }
+                    Log(added is not null
+                        ? "Concepto vacío agregado al final y seleccionado. Completa después sus campos; esta acción no crea matriz."
+                        : "Alta confirmada, pero no se identificó la fila en la recarga; no se cambió la selección.");
+                }
+                else
+                {
+                    Log($"Alta no confirmada ({result.Status}). No se reintentó; grilla recargada. "
+                        + "Comprueba si quedó creada antes de volver a actuar. " + result.Message);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"Error durante el alta: {ex.GetType().Name}: {ex.Message}. No se reintentó.");
+                try
+                {
+                    if (!RefrescarFilas())
+                        Log("La recarga de recuperación también falló; revisa la copia antes de continuar.");
+                }
+                catch (Exception refreshException)
+                {
+                    Log($"Error al intentar recuperar la grilla: {refreshException.Message}");
+                }
+            }
+            finally
+            {
+                _altaConceptoEnCurso = false;
+                EstablecerEstado(preparando: false);
+            }
+        }
+
         internal void MostrarSnapshot(PocSessionSnapshot snapshot)
         {
             TxtCopia.Text = snapshot.CopyPath;
@@ -260,7 +330,7 @@ namespace Sopro.DesktopPoc
                 + $"({snapshot.EditableRowCount} con matriz editable).";
         }
 
-        internal void RefrescarFilas()
+        internal bool RefrescarFilas()
         {
             try
             {
@@ -271,10 +341,12 @@ namespace Sopro.DesktopPoc
                     _rows.Add(fila);
                 }
                 _cellSelection.Reconcile();
+                return true;
             }
             catch (Exception ex)
             {
                 Log($"No se pudo recargar la grilla: {ex.Message}");
+                return false;
             }
         }
 
@@ -291,7 +363,7 @@ namespace Sopro.DesktopPoc
         /// del control no es público; la fusión es segura porque todos los
         /// valores vienen de la carga canónica.
         /// </summary>
-        internal void RefrescarFilasPreservandoEstado()
+        internal bool RefrescarFilasPreservandoEstado()
         {
             var indiceSeleccionado = GridPresupuesto.SelectedIndex;
             var filaSeleccionada = GridPresupuesto.SelectedItem as PocBudgetRow;
@@ -304,7 +376,7 @@ namespace Sopro.DesktopPoc
             catch (Exception ex)
             {
                 Log($"No se pudo recargar la grilla: {ex.Message}");
-                return;
+                return false;
             }
 
             var porConceptId = new Dictionary<int, PocBudgetRow>();
@@ -365,6 +437,7 @@ namespace Sopro.DesktopPoc
                     GridPresupuesto.SelectedIndex = indice;
                 }
             }
+            return true;
         }
         private void OnCellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
         {
@@ -439,6 +512,44 @@ namespace Sopro.DesktopPoc
                 var textoDescripcion = editor.Text;
                 Dispatcher.UIThread.Post(() => AplicarEdicionTexto(fila, BudgetTextEditField.Descripcion, textoDescripcion, "Descripción"), DispatcherPriority.Background);
             }
+            else if (header == HeaderClave)
+            {
+                var clavePropuesta = editor.Text.Trim();
+                Dispatcher.UIThread.Post(() => AplicarAsignacionClave(fila, clavePropuesta), DispatcherPriority.Background);
+            }
+        }
+
+        private async void AplicarAsignacionClave(PocBudgetRow fila, string clavePropuesta)
+        {
+            _altaConceptoEnCurso = true;
+            EstablecerEstado(preparando: true);
+            var cantidadFueInicializada = fila.Concepto.Cantidad <= 0m;
+            try
+            {
+                var result = await Task.Run(() => _controller.AssignApuByKey(fila, clavePropuesta));
+                if (!RefrescarFilasPreservandoEstado())
+                    Log("No se pudo reconciliar la grilla después del cambio de clave; revisa la copia antes de continuar.");
+                else if (result.IsCommitted)
+                {
+                    Log($"Clave APU asignada: {clavePropuesta}. Datos y costos se cargaron desde la matriz; "
+                        + (cantidadFueInicializada ? "cantidad inicializada en 1." : "cantidad previa conservada.")
+                        + " Totales recalculados.");
+                }
+                else
+                {
+                    Log($"Clave rechazada/no confirmada ({result.Status}): {result.Message}. No se reintentó; se conservó la selección.");
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"Error al resolver/asignar clave: {ex.Message}. No se reintentó.");
+                RefrescarFilasPreservandoEstado();
+            }
+            finally
+            {
+                _altaConceptoEnCurso = false;
+                EstablecerEstado(preparando: false);
+            }
         }
 
         /// <summary>
@@ -493,7 +604,7 @@ namespace Sopro.DesktopPoc
             }
 
             var header = (GridPresupuesto.CurrentColumn.Header as string)?.Trim();
-            if (header is not (HeaderCantidad or HeaderDescripcion or HeaderUnidad))
+            if (header is not (HeaderCantidad or HeaderDescripcion or HeaderUnidad or HeaderClave))
             {
                 return;
             }
@@ -503,7 +614,7 @@ namespace Sopro.DesktopPoc
                 return;
             }
 
-            if (header != HeaderDescripcion && !fila.EditableCantidad)
+            if ((header is HeaderCantidad or HeaderUnidad) && !fila.EditableCantidad)
             {
                 return;
             }
