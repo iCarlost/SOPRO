@@ -11,8 +11,10 @@ name: SOPRO PoC multiplataforma
 # duplicación con la fuente abierta (--probar-duplicacion-abierta), ambas sin
 # interfaz; la prueba de volumen sintético con el tamaño por omisión de 1.000
 # conceptos hoja (--probar-volumen, también headless y sobre una copia en
-# RUNNER_TEMP), y las pruebas enfocadas de SOPRO.Tests sobre el candado y la
-# duplicación (WorkspaceLockTests, ProjectDuplicationServiceTests, etc.).
+# RUNNER_TEMP), la sonda headless de alta de concepto
+# (--probar-alta-concepto, con workspace temporal propio), y las pruebas
+# enfocadas de SOPRO.Tests sobre el candado y la duplicación
+# (WorkspaceLockTests, ProjectDuplicationServiceTests, etc.).
 #
 # Qué NO comprueba: la interfaz visual, la edición inline de la grilla, ni la
 # ausencia de la carrera del candado entre procesos. El paso 3b del selfcheck
@@ -292,6 +294,28 @@ jobs:
             }
           }
 
+      # La sonda crea y elimina su propio workspace bajo Path.GetTempPath();
+      # no acepta --workspace. Es una comprobación headless y no inicia Avalonia.
+      - name: Concept-add probe (headless)
+        id: alta_concepto
+        continue-on-error: true
+        timeout-minutes: 10
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $salida = & dotnet run --project "$env:POC_PROJECT" --configuration Release --no-build -- --probar-alta-concepto 2>&1
+          $code = $LASTEXITCODE
+          $texto = $salida | Out-String
+          Write-Host $texto
+
+          if ($code -ne 0) { throw "La sonda de alta de concepto terminó con código $code." }
+          if ($texto -notmatch 'OK:\s*una fila nueva') {
+            throw "La sonda de alta de concepto no reportó su resultado OK."
+          }
+          if ($texto -match 'FAIL:') {
+            throw "La sonda de alta de concepto reportó un fallo."
+          }
+
       # Pruebas enfocadas del núcleo que sostienen las sondas anteriores: la
       # suite completa ya se ejecuta en ci.yml; aquí solo el candado y la
       # duplicación en cada sistema operativo. No requieren interfaz.
@@ -336,6 +360,7 @@ jobs:
           LOCK_ACTUAL_OUTCOME: ${{ steps.lock_actual.outcome }}
           DUPLICACION_ABIERTA_OUTCOME: ${{ steps.duplicacion_abierta.outcome }}
           VOLUMEN_OUTCOME: ${{ steps.volumen.outcome }}
+          ALTA_CONCEPTO_OUTCOME: ${{ steps.alta_concepto.outcome }}
           FOCUSED_TESTS_OUTCOME: ${{ steps.focused_tests.outcome }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -346,6 +371,7 @@ jobs:
             [pscustomobject]@{ Check = 'Current-design lock probe'; Outcome = $env:LOCK_ACTUAL_OUTCOME },
             [pscustomobject]@{ Check = 'Open-source duplication probe'; Outcome = $env:DUPLICACION_ABIERTA_OUTCOME },
             [pscustomobject]@{ Check = 'Synthetic volume probe (1000)'; Outcome = $env:VOLUMEN_OUTCOME },
+            [pscustomobject]@{ Check = 'Concept-add probe (headless)'; Outcome = $env:ALTA_CONCEPTO_OUTCOME },
             [pscustomobject]@{ Check = 'Focused workspace/duplication tests'; Outcome = $env:FOCUSED_TESTS_OUTCOME }
           )
           $rows | Format-Table -AutoSize | Out-String | Write-Host
