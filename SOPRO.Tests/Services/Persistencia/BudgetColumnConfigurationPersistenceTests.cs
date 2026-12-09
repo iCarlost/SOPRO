@@ -137,6 +137,248 @@ public class BudgetColumnConfigurationPersistenceTests
     }
 
     [TestMethod]
+    public void UpdateOrderIfUnchanged_RechazaConfiguracionStaleSinPisarCambios()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int proyectoId;
+            int primeroId;
+            int customId;
+            using (var seed = TestDbFactory.CreateContextAt(dbPath))
+            {
+                proyectoId = AddProject(seed, "Proyecto orden optimista").Id;
+                primeroId = AddColumn(seed, proyectoId, "Tipo", "Tipo", 120, 1).Id;
+                customId = AddColumn(seed, proyectoId, "Propia", "Propia", 90, 2, visible: false).Id;
+            }
+
+            var expected = BudgetColumnConfigurationService.LoadColumns(new CountingFactory(), dbPath, proyectoId);
+            using (var concurrente = new SOPROContext(dbPath))
+            {
+                var columna = concurrente.ColumnasPersonalizadas.Single(c => c.Id == customId);
+                columna.AnchoColumna = 222;
+                concurrente.SaveChanges();
+            }
+
+            var factory = new CountingFactory();
+            var resultado = BudgetColumnConfigurationService.UpdateOrderIfUnchanged(
+                factory, dbPath, proyectoId, expected,
+                new[] { new BudgetColumnOrderEntry(primeroId, 1), new BudgetColumnOrderEntry(customId, 0) });
+
+            Assert.AreEqual(BudgetOperationStatus.Conflict, resultado.Status);
+            Assert.AreEqual(0, factory.SaveCount);
+            using var verificacion = new SOPROContext(dbPath);
+            var columnas = verificacion.ColumnasPersonalizadas.AsNoTracking().ToDictionary(c => c.Id);
+            Assert.AreEqual(1, columnas[primeroId].Orden);
+            Assert.AreEqual(2, columnas[customId].Orden);
+            Assert.AreEqual(222, columnas[customId].AnchoColumna);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
+    public void UpdateOrderIfUnchanged_RechazaOrdenStaleDespuesDeCommit()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int projectId;
+            int firstId;
+            int secondId;
+            using (var seed = TestDbFactory.CreateContextAt(dbPath))
+            {
+                projectId = AddProject(seed, "Proyecto orden stale").Id;
+                firstId = AddColumn(seed, projectId, "A", "A", 100, 0).Id;
+                secondId = AddColumn(seed, projectId, "B", "B", 100, 1).Id;
+            }
+
+            var expected = BudgetColumnConfigurationService.LoadColumns(new CountingFactory(), dbPath, projectId);
+            var otherOrder = BudgetColumnConfigurationService.UpdateOrder(
+                new ProjectDbContextFactory(), dbPath, projectId,
+                new[] { new BudgetColumnOrderEntry(firstId, 1), new BudgetColumnOrderEntry(secondId, 0) });
+            Assert.AreEqual(BudgetOperationStatus.Committed, otherOrder.Status, otherOrder.Message);
+
+            var result = BudgetColumnConfigurationService.UpdateOrderIfUnchanged(
+                new CountingFactory(), dbPath, projectId, expected,
+                new[] { new BudgetColumnOrderEntry(firstId, 0), new BudgetColumnOrderEntry(secondId, 1) });
+
+            Assert.AreEqual(BudgetOperationStatus.Conflict, result.Status);
+            using var reopened = new SOPROContext(dbPath);
+            Assert.AreEqual(1, reopened.ColumnasPersonalizadas.AsNoTracking().Single(c => c.Id == firstId).Orden);
+            Assert.AreEqual(0, reopened.ColumnasPersonalizadas.AsNoTracking().Single(c => c.Id == secondId).Orden);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
+    public void UpdateOrderIfUnchanged_TriggerDeUpdateRevierteLoteCompleto()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int projectId;
+            int firstId;
+            int secondId;
+            using (var seed = TestDbFactory.CreateContextAt(dbPath))
+            {
+                projectId = AddProject(seed, "Proyecto trigger orden").Id;
+                firstId = AddColumn(seed, projectId, "A", "A", 100, 0).Id;
+                secondId = AddColumn(seed, projectId, "B", "B", 100, 1).Id;
+                seed.Database.ExecuteSqlRaw(
+                    $"CREATE TRIGGER abortar_orden_despues_de_primera BEFORE UPDATE OF Orden ON ColumnasPersonalizadas " +
+                    $"WHEN OLD.Id = {secondId} " +
+                    "BEGIN SELECT RAISE(ABORT, 'prueba de rollback despues de primera fila'); END;");
+            }
+
+            var expected = BudgetColumnConfigurationService.LoadColumns(new ProjectDbContextFactory(), dbPath, projectId);
+            var result = BudgetColumnConfigurationService.UpdateOrderIfUnchanged(
+                new ProjectDbContextFactory(), dbPath, projectId, expected,
+                new[] { new BudgetColumnOrderEntry(firstId, 1), new BudgetColumnOrderEntry(secondId, 0) });
+
+            Assert.AreEqual(BudgetOperationStatus.Failed, result.Status);
+            Assert.IsNotNull(result.Diagnostic);
+            StringAssert.Contains(result.Diagnostic, "despues de primera fila");
+            using var reopened = new SOPROContext(dbPath);
+            Assert.AreEqual(0, reopened.ColumnasPersonalizadas.AsNoTracking().Single(c => c.Id == firstId).Orden);
+            Assert.AreEqual(1, reopened.ColumnasPersonalizadas.AsNoTracking().Single(c => c.Id == secondId).Orden);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
+    public void UpdateOrderIfUnchanged_GuardaOrdenCompletoPreservandoOcultasYCustomTrasReopen()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int proyectoId;
+            int visibleId;
+            int hiddenId;
+            using (var seed = TestDbFactory.CreateContextAt(dbPath))
+            {
+                proyectoId = AddProject(seed, "Proyecto orden completo").Id;
+                visibleId = AddColumn(seed, proyectoId, "Visible", "Visible", 123, 1).Id;
+                hiddenId = AddColumn(seed, proyectoId, "Columna propia", "MiColumna", 87, 2, visible: false).Id;
+            }
+
+            var expected = BudgetColumnConfigurationService.LoadColumns(new CountingFactory(), dbPath, proyectoId);
+            var factory = new CountingFactory();
+            var resultado = BudgetColumnConfigurationService.UpdateOrderIfUnchanged(
+                factory, dbPath, proyectoId, expected,
+                new[] { new BudgetColumnOrderEntry(visibleId, 1), new BudgetColumnOrderEntry(hiddenId, 0) });
+
+            Assert.AreEqual(BudgetOperationStatus.Committed, resultado.Status, resultado.Message);
+            Assert.AreEqual(1, factory.SaveCount);
+            using var reopened = new SOPROContext(dbPath);
+            var columnas = reopened.ColumnasPersonalizadas.AsNoTracking().ToDictionary(c => c.Id);
+            Assert.AreEqual(1, columnas[visibleId].Orden);
+            Assert.AreEqual(0, columnas[hiddenId].Orden);
+            Assert.IsFalse(columnas[hiddenId].Visible);
+            Assert.AreEqual("MiColumna", columnas[hiddenId].NombreInterno);
+            Assert.AreEqual(87, columnas[hiddenId].AnchoColumna);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
+    public void UpdateOrderIfUnchanged_RechazaPosicionesDuplicadasNegativasYConHuecos()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int proyectoId;
+            int aId;
+            int bId;
+            using (var seed = TestDbFactory.CreateContextAt(dbPath))
+            {
+                proyectoId = AddProject(seed, "Proyecto permutación").Id;
+                aId = AddColumn(seed, proyectoId, "A", "A", 100, 0).Id;
+                bId = AddColumn(seed, proyectoId, "B", "B", 100, 1).Id;
+            }
+
+            var expected = BudgetColumnConfigurationService.LoadColumns(new CountingFactory(), dbPath, proyectoId);
+            var factory = new CountingFactory();
+            var casosInvalidos = new[]
+            {
+                new[] { new BudgetColumnOrderEntry(aId, 0), new BudgetColumnOrderEntry(bId, 0) },
+                new[] { new BudgetColumnOrderEntry(aId, -1), new BudgetColumnOrderEntry(bId, 1) },
+                new[] { new BudgetColumnOrderEntry(aId, 0), new BudgetColumnOrderEntry(bId, 2) }
+            };
+
+            foreach (var lote in casosInvalidos)
+            {
+                var resultado = BudgetColumnConfigurationService.UpdateOrderIfUnchanged(
+                    factory, dbPath, proyectoId, expected, lote);
+                Assert.AreEqual(BudgetOperationStatus.Failed, resultado.Status);
+            }
+
+            Assert.AreEqual(0, factory.SaveCount);
+            using var verificacion = new SOPROContext(dbPath);
+            Assert.AreEqual(0, verificacion.ColumnasPersonalizadas.AsNoTracking().Single(c => c.Id == aId).Orden);
+            Assert.AreEqual(1, verificacion.ColumnasPersonalizadas.AsNoTracking().Single(c => c.Id == bId).Orden);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
+    public void UpdateOrderIfUnchanged_TransaccionImpideEscrituraIntercaladaDeSegundaConexion()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int proyectoId;
+            int columnaId;
+            using (var seed = TestDbFactory.CreateContextAt(dbPath))
+            {
+                proyectoId = AddProject(seed, "Proyecto intercalado").Id;
+                columnaId = AddColumn(seed, proyectoId, "A", "A", 100, 0).Id;
+                AddColumn(seed, proyectoId, "B", "B", 100, 1);
+            }
+
+            var expected = BudgetColumnConfigurationService.LoadColumns(new CountingFactory(), dbPath, proyectoId);
+            var factory = new InterleavingFactory(dbPath, columnaId);
+            var resultado = BudgetColumnConfigurationService.UpdateOrderIfUnchanged(
+                factory, dbPath, proyectoId, expected,
+                new[]
+                {
+                    new BudgetColumnOrderEntry(expected[0].Id, 1),
+                    new BudgetColumnOrderEntry(expected[1].Id, 0)
+                });
+
+            Assert.AreEqual(BudgetOperationStatus.Committed, resultado.Status, resultado.Message + " | " + resultado.Diagnostic);
+            Assert.IsTrue(factory.CompetitorWriteAttempted);
+            Assert.AreEqual(5, factory.CompetitorSqliteErrorCode,
+                "La conexión competidora debe recibir SQLITE_BUSY (código primario 5).");
+
+            using var verificacion = new SOPROContext(dbPath);
+            var columna = verificacion.ColumnasPersonalizadas.AsNoTracking().Single(c => c.Id == columnaId);
+            Assert.AreEqual(1, columna.Orden);
+            Assert.AreEqual(100, columna.AnchoColumna, "El ancho inicial debe sobrevivir al rechazo concurrente.");
+            Assert.AreEqual(0, verificacion.ColumnasPersonalizadas.AsNoTracking()
+                .Single(c => c.Id != columnaId && c.ProyectoId == proyectoId).Orden);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
     public void SetColumnVisibility_InsertaDespuesDelFocoConElRankVisualDeColumnasVisibles()
     {
         var dbPath = TestDbFactory.CreateTempDbPath();
@@ -766,6 +1008,87 @@ public class BudgetColumnConfigurationPersistenceTests
             public override int SaveChanges(bool acceptAllChangesOnSuccess)
             {
                 _owner.SaveCount++;
+                return base.SaveChanges(acceptAllChangesOnSuccess);
+            }
+        }
+    }
+
+    private sealed class InterleavingFactory : IProjectDbContextFactory
+    {
+        private readonly string _databasePath;
+        private readonly int _columnId;
+
+        public InterleavingFactory(string databasePath, int columnId)
+        {
+            _databasePath = databasePath;
+            _columnId = columnId;
+        }
+
+        public bool CompetitorWriteAttempted { get; private set; }
+        public int CompetitorSqliteErrorCode { get; private set; } = -1;
+
+        public SOPROContext Create(string databasePath)
+            => new InterleavingContext(databasePath, this);
+
+        public Task<SOPROContext> CreateAsync(string databasePath, CancellationToken cancellationToken = default)
+            => Task.FromResult(Create(databasePath));
+
+        private void TryInterleavedWrite()
+        {
+            using var concurrent = new SOPROContext(_databasePath);
+            concurrent.Database.ExecuteSqlRaw("PRAGMA busy_timeout = 100;");
+            concurrent.Database.SetCommandTimeout(1);
+            var column = concurrent.ColumnasPersonalizadas.Single(c => c.Id == _columnId);
+            column.AnchoColumna = 777;
+            CompetitorWriteAttempted = true;
+            try
+            {
+                concurrent.SaveChanges();
+            }
+            catch (Exception exception)
+            {
+                var sqliteException = FindSqliteException(exception);
+                if (sqliteException?.SqliteErrorCode == 5)
+                {
+                    CompetitorSqliteErrorCode = sqliteException.SqliteErrorCode;
+                    return;
+                }
+
+                throw;
+            }
+        }
+
+        private static Microsoft.Data.Sqlite.SqliteException? FindSqliteException(Exception exception)
+        {
+            for (Exception? current = exception; current != null; current = current.InnerException)
+            {
+                if (current is Microsoft.Data.Sqlite.SqliteException sqliteException)
+                    return sqliteException;
+            }
+
+            return null;
+        }
+
+        private sealed class InterleavingContext : SOPROContext
+        {
+            private readonly InterleavingFactory _owner;
+            private bool _attempted;
+
+            public InterleavingContext(string databasePath, InterleavingFactory owner) : base(databasePath)
+            {
+                _owner = owner;
+                Database.ExecuteSqlRaw("PRAGMA busy_timeout = 100;");
+                Database.SetCommandTimeout(1);
+            }
+
+            public override int SaveChanges(bool acceptAllChangesOnSuccess)
+            {
+                if (!_attempted)
+                {
+                    _attempted = true;
+                    _owner.TryInterleavedWrite();
+                }
+
                 return base.SaveChanges(acceptAllChangesOnSuccess);
             }
         }

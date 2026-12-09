@@ -379,6 +379,54 @@ namespace Sopro.DesktopPoc
             return state.RowDisplays;
         }
 
+        public IReadOnlyList<BudgetGridColumnDefinition> LoadColumnDefinitions()
+        {
+            if (Session is null)
+                throw new InvalidOperationException("No hay sesión abierta.");
+            using var context = _dbContextFactory.CreateReadOnly(CopyPath!);
+            var project = context.Proyectos.FirstOrDefault()
+                ?? throw new InvalidOperationException("La copia no contiene un proyecto válido.");
+            return BudgetLoadService.BuildLoadState(context, project).ColumnDefinitions;
+        }
+
+        public (IReadOnlyList<BudgetGridColumnDefinition> Definitions,
+            IReadOnlyList<BudgetColumnSnapshot> Configuration) LoadColumnView()
+        {
+            if (Session is null)
+                throw new InvalidOperationException("No hay sesión abierta.");
+            using var context = _dbContextFactory.CreateReadOnly(CopyPath!);
+            var project = context.Proyectos.FirstOrDefault()
+                ?? throw new InvalidOperationException("La copia no contiene un proyecto válido.");
+            var state = BudgetLoadService.BuildLoadState(context, project);
+            var configuration = BudgetColumnConfigurationService.LoadColumns(
+                    _dbContextFactory, Session.DatabasePath!, Session.Project.Id)
+                .OrderBy(column => column.Orden).ThenBy(column => column.Id).ToArray();
+            return (state.ColumnDefinitions, configuration);
+        }
+
+        public IReadOnlyList<BudgetColumnSnapshot> LoadColumnConfiguration()
+        {
+            if (Session is null)
+                throw new InvalidOperationException("No hay sesión abierta.");
+            return BudgetColumnConfigurationService.LoadColumns(
+                    _dbContextFactory, Session.DatabasePath!, Session.Project.Id)
+                .OrderBy(column => column.Orden)
+                .ThenBy(column => column.Id)
+                .ToArray();
+        }
+
+        public BudgetColumnConfigurationResult UpdateColumnOrder(
+            IReadOnlyList<BudgetColumnSnapshot> expected,
+            IReadOnlyList<BudgetColumnOrderEntry> entries)
+        {
+            ArgumentNullException.ThrowIfNull(expected);
+            ArgumentNullException.ThrowIfNull(entries);
+            if (Session is null)
+                throw new InvalidOperationException("No hay sesión abierta.");
+            return BudgetColumnConfigurationService.UpdateOrderIfUnchanged(
+                _dbContextFactory, Session.DatabasePath!, Session.Project.Id, expected, entries);
+        }
+
         /// <summary>
         /// Paridad visual con la versión estable: BudgetLoadService presenta el
         /// CostoDirectoTotal persistido de los agrupadores, mientras WinForms

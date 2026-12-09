@@ -64,11 +64,29 @@ pero la edición inline y su cancelación no se consideran verificadas por esta 
 El movimiento de Tab es local a las columnas editables visibles; al llegar al extremo
 se conserva el comportamiento de foco predeterminado del control.
 
-El orden de columnas personalizado aún no se persiste desde esta PoC: el layout
-Avalonia sigue declarado en XAML y no consume las definiciones canónicas con su
-`SourceColumn`. La aplicación sí dispone del servicio de configuración y del orden
-persistido por proyecto; la PoC deberá conectarse a esas columnas canónicas antes de
-guardar reordenamientos. No se agregó persistencia alternativa.
+La grilla consume las definiciones de `BudgetLoadService`, usando el ID de la columna
+como identidad estable (y `NombreInterno` para acceder a los valores); conserva orden,
+encabezados, anchos y visibilidad recibidos. Al terminar un reordenamiento visual,
+la PoC persiste la permutación completa mediante `UpdateOrderIfUnchanged`: recoloca
+las columnas visibles en sus slots previos y deja las ocultas en sus posiciones,
+sin actualizar sus demás propiedades. Si la configuración cambió concurrentemente,
+no se sobrescribe: se recarga la confirmada y se informa el conflicto/resultado incierto.
+No se guarda el fallback temporal ni columnas sin identidad de origen.
+
+Si el proyecto no tiene ninguna columna visible,
+`BudgetLoadService` devuelve sus columnas base temporales y la PoC muestra ese
+fallback sin cambiar la configuración ni escribir en la base. Solo se pueden editar
+las rutas ya implementadas (Clave, Descripción, Unidad y Cantidad); las demás
+columnas configuradas como de solo lectura bloquean también los pegados que las
+cruzarían. El soporte de datos de columnas personalizadas es limitado: `BudgetLoadService`
+solo mapea las columnas actualmente implementadas; que una definición personalizada
+aparezca no implica que sus valores estén cargados o sean persistibles desde esta PoC.
+Ctrl+C conserva la selección discontinua como TSV con huecos en su orden visual
+(incluyendo identidades distintas aunque sus encabezados se repitan). Esos huecos
+se serializan como celdas vacías: un Ctrl+V rectangular posterior puede pegar esos
+vacíos en las celdas correspondientes. La PoC no puede distinguir con fiabilidad
+un TSV propio de otro texto del portapapeles y no bloquea ese pegado; revisa el
+bloque antes de pegar para evitar vaciar valores accidentalmente.
 
 **Consultar APU…** abre un catálogo de solo lectura de las matrices APU del proyecto
 de la sesión abierta. Muestra sus componentes ordenados, el costo directo persistido

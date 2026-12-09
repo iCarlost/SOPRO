@@ -61,67 +61,6 @@
                     AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"
                      CanUserReorderColumns="True"
                     SelectionMode="Single" IsReadOnly="False" RowHeight="32">
-            <DataGrid.Columns>
-              <DataGridTextColumn Header="Tipo" Width="90" IsReadOnly="True"
-                                  Binding="{Binding Tipo, Mode=OneWay}" />
-              <DataGridTemplateColumn Header="Clave" Width="130">
-                <DataGridTemplateColumn.CellTemplate>
-                  <DataTemplate>
-                    <TextBlock Text="{Binding Clave, Mode=OneWay}" VerticalAlignment="Center" Margin="6,0" />
-                  </DataTemplate>
-                </DataGridTemplateColumn.CellTemplate>
-                <DataGridTemplateColumn.CellEditingTemplate>
-                  <DataTemplate>
-                    <TextBox Text="{Binding Clave, Mode=OneWay}" BorderThickness="0"
-                             Background="Transparent" MinHeight="28" />
-                  </DataTemplate>
-                </DataGridTemplateColumn.CellEditingTemplate>
-              </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Descripción" Width="420">
-                <DataGridTemplateColumn.CellTemplate>
-                  <DataTemplate>
-                    <TextBlock Text="{Binding Descripcion, Mode=OneWay}" VerticalAlignment="Center" Margin="6,0" />
-                  </DataTemplate>
-                </DataGridTemplateColumn.CellTemplate>
-                <DataGridTemplateColumn.CellEditingTemplate>
-                  <DataTemplate>
-                    <TextBox Text="{Binding Descripcion, Mode=OneWay}" BorderThickness="0"
-                             Background="Transparent" MinHeight="28" />
-                  </DataTemplate>
-                </DataGridTemplateColumn.CellEditingTemplate>
-              </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Unidad" Width="80">
-                <DataGridTemplateColumn.CellTemplate>
-                  <DataTemplate>
-                    <TextBlock Text="{Binding Unidad, Mode=OneWay}" VerticalAlignment="Center" Margin="6,0" />
-                  </DataTemplate>
-                </DataGridTemplateColumn.CellTemplate>
-                <DataGridTemplateColumn.CellEditingTemplate>
-                  <DataTemplate>
-                    <TextBox Text="{Binding Unidad, Mode=OneWay}" BorderThickness="0"
-                             Background="Transparent" MinHeight="28" />
-                  </DataTemplate>
-                </DataGridTemplateColumn.CellEditingTemplate>
-              </DataGridTemplateColumn>
-              <DataGridTemplateColumn Header="Cantidad" Width="110">
-                <DataGridTemplateColumn.CellTemplate>
-                  <DataTemplate>
-                    <TextBlock Text="{Binding Cantidad, Mode=OneWay}" VerticalAlignment="Center"
-                               HorizontalAlignment="Right" Margin="6,0" />
-                  </DataTemplate>
-                </DataGridTemplateColumn.CellTemplate>
-                <DataGridTemplateColumn.CellEditingTemplate>
-                  <DataTemplate>
-                    <TextBox Text="{Binding Cantidad, Mode=OneWay}" BorderThickness="0"
-                             Background="Transparent" MinHeight="28" TextAlignment="Right" />
-                  </DataTemplate>
-                </DataGridTemplateColumn.CellEditingTemplate>
-              </DataGridTemplateColumn>
-              <DataGridTextColumn Header="P.U." Width="130" IsReadOnly="True"
-                                  Binding="{Binding PrecioUnitario, Mode=OneWay}" />
-              <DataGridTextColumn Header="Importe" Width="*" IsReadOnly="True"
-                                  Binding="{Binding Importe, Mode=OneWay}" />
-            </DataGrid.Columns>
           </DataGrid>
         </Grid>
       </Border>

@@ -36,9 +36,12 @@ internal static class CellSelectionChecks
         model.Select(new("row-a", "description"));
         model.Toggle(new("row-c", "quantity"));
         Check("Ctrl toggle produces discontinuous cells", model.Selected.Count == 2);
+        Check("discontinuous selection is not a paste-safe rectangle",
+            !model.IsRectangular(rows, columns));
         var discontinuous = model.ToTsv(rows, columns, (row, column) =>
             values.GetValueOrDefault(new(row, column)));
-        Check("discontinuous TSV preserves visual holes", discontinuous == "A\t\n\t3");
+        Check("discontinuous serialization exposes empty holes for UI rejection",
+            discontinuous == "A\t\n\t3");
 
         model.Select(new("row-c", "quantity"));
         model.Extend(new("row-a", "description"), rows.Reverse().ToArray(), columns.Reverse().ToArray());

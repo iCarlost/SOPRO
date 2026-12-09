@@ -31,6 +31,11 @@ namespace Sopro.DesktopPoc
         public ConceptoPresupuesto Concepto { get; private set; }
         public int ConceptId => Concepto.Id;
         public bool EditableCantidad => !Concepto.EsAgrupador && Concepto.MatrizId.HasValue;
+        public string GetValue(string internalName)
+            => Display.ValuesByInternalName.TryGetValue(internalName, out var value)
+                ? value?.ToString() ?? string.Empty
+                : string.Empty;
+        public string this[string internalName] => GetValue(internalName);
 
         private string _tipo = string.Empty;
         private string _clave = string.Empty;
@@ -107,6 +112,7 @@ namespace Sopro.DesktopPoc
             Cantidad = Valor("Cantidad");
             PrecioUnitario = Valor("PrecioUnitario");
             Importe = Valor("Importe");
+            PropertyChanged?.Invoke(this, new("Item[]"));
         }
 
     }

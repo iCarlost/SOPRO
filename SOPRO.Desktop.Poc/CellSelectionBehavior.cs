@@ -17,6 +17,7 @@ internal sealed class CellSelectionBehavior
     private readonly CellSelectionModel _model = new();
     private readonly Func<object, string> _rowId;
     private readonly Func<object, string, string?> _value;
+    private readonly Func<DataGridColumn, string> _columnId;
     private readonly DispatcherTimer _autoScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(50) };
     private bool _pointerDown;
     private bool _toggleClick;
@@ -26,11 +27,13 @@ internal sealed class CellSelectionBehavior
     internal CellSelectionBehavior(
         DataGrid grid,
         Func<object, string> rowId,
-        Func<object, string, string?> value)
+        Func<object, string, string?> value,
+        Func<DataGridColumn, string>? columnId = null)
     {
         _grid = grid;
         _rowId = rowId;
         _value = value;
+        _columnId = columnId ?? (column => column.SortMemberPath ?? column.Header?.ToString() ?? string.Empty);
         grid.CurrentCellChanged += OnCurrentCellChanged;
         grid.AddHandler(InputElement.PointerPressedEvent, OnPointerPressed, RoutingStrategies.Tunnel);
         grid.AddHandler(InputElement.PointerMovedEvent, OnPointerMoved, RoutingStrategies.Tunnel);
@@ -44,8 +47,9 @@ internal sealed class CellSelectionBehavior
     {
         var rows = GridRows().Select(_rowId).ToArray();
         var columns = _grid.Columns
+            .Where(column => column.IsVisible)
             .OrderBy(column => column.DisplayIndex)
-            .Select(column => column.Header?.ToString() ?? string.Empty)
+            .Select(_columnId)
             .ToArray();
         return _model.ToTsv(rows, columns, (rowId, columnId) =>
         {
@@ -54,10 +58,13 @@ internal sealed class CellSelectionBehavior
         });
     }
 
+    internal bool IsSelectionRectangular()
+        => _model.IsRectangular(CurrentRows(), CurrentColumns());
+
     internal void Reconcile()
     {
         var rows = GridRows().Select(_rowId).ToArray();
-        var columns = _grid.Columns.Select(column => column.Header?.ToString() ?? string.Empty).ToArray();
+        var columns = CurrentColumns();
         _model.Reconcile(rows, columns);
         RefreshRealizedCells();
     }
@@ -214,9 +221,9 @@ internal sealed class CellSelectionBehavior
         if (_pointerDown
             || _grid.GetVisualDescendants().OfType<TextBox>().Any(editor => editor.IsFocused)
             || _grid.SelectedItem is not { } row
-            || _grid.CurrentColumn?.Header is not { } header)
+            || _grid.CurrentColumn is not { } column)
             return;
-        _model.Select(new(_rowId(row), header.ToString() ?? string.Empty));
+        _model.Select(new(_rowId(row), _columnId(column)));
         RefreshRealizedCells();
     }
 
@@ -245,11 +252,12 @@ internal sealed class CellSelectionBehavior
     private IEnumerable<object> GridRows() => _grid.ItemsSource?.Cast<object>() ?? [];
     private string[] CurrentRows() => GridRows().Select(_rowId).ToArray();
     private string[] CurrentColumns() => _grid.Columns
+        .Where(column => column.IsVisible)
         .OrderBy(column => column.DisplayIndex)
-        .Select(column => column.Header?.ToString() ?? string.Empty)
+        .Select(_columnId)
         .ToArray();
 
-    private bool TryGetColumnHeader(DataGridCell cell, out string header)
+    private bool TryGetColumnHeader(DataGridCell cell, out string columnId)
     {
         var point = OffsetToGrid(cell)
             + new Avalonia.Point(cell.Bounds.Width / 2, cell.Bounds.Height / 2);
@@ -259,12 +267,17 @@ internal sealed class CellSelectionBehavior
             if (point.X >= headerOrigin.X
                 && point.X <= headerOrigin.X + columnHeader.Bounds.Width)
             {
-                header = columnHeader.Content?.ToString() ?? string.Empty;
-                return header.Length > 0;
+                if (columnHeader.Content is PocGridHeader stableHeader)
+                {
+                    columnId = stableHeader.ColumnIdentity;
+                    return columnId.Length > 0;
+                }
+                columnId = string.Empty;
+                return false;
             }
         }
 
-        header = string.Empty;
+        columnId = string.Empty;
         return false;
     }
 

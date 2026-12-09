@@ -272,6 +272,101 @@ namespace SOPRO.Application.Services
             });
         }
 
+        /// <summary>
+        /// Persiste un orden completo solo si la configuración actual coincide
+        /// íntegramente con la instantánea que originó la edición. La lectura de
+        /// comprobación y la escritura ocurren bajo la misma transacción SQLite.
+        /// Las posiciones abarcan todas las columnas del proyecto, incluidas las
+        /// ocultas, y deben formar la secuencia consecutiva cero-based [0, cantidad).
+        /// Así, las ocultas se conservan en la permutación sin dejar huecos.
+        /// </summary>
+        public static BudgetColumnConfigurationResult UpdateOrderIfUnchanged(
+            IProjectDbContextFactory factory,
+            string databasePath,
+            int projectId,
+            IReadOnlyList<BudgetColumnSnapshot> expectedConfiguration,
+            IReadOnlyList<BudgetColumnOrderEntry> entries)
+        {
+            if (expectedConfiguration == null || expectedConfiguration.Count == 0)
+                return NotCommitted(BudgetOperationResult.Failed("La configuración esperada está vacía; no se guardó nada."));
+            if (entries == null || entries.Count == 0)
+                return NotCommitted(BudgetOperationResult.Failed("El lote de orden está vacío; no se guardó nada."));
+
+            var expectedById = new Dictionary<int, BudgetColumnSnapshot>();
+            foreach (var expected in expectedConfiguration)
+            {
+                if (expected == null || expected.Id <= 0 || !expectedById.TryAdd(expected.Id, expected))
+                    return NotCommitted(BudgetOperationResult.Failed("La configuración esperada contiene columnas inválidas o repetidas."));
+            }
+
+            var orderById = new Dictionary<int, int>();
+            foreach (var entry in entries)
+            {
+                if (entry.ColumnId <= 0 || !orderById.TryAdd(entry.ColumnId, entry.Orden))
+                    return NotCommitted(BudgetOperationResult.Failed("El lote de orden contiene columnas inválidas o repetidas; no se guardó nada."));
+                if (entry.Orden < 0 || entry.Orden >= entries.Count)
+                    return NotCommitted(BudgetOperationResult.Failed("El orden debe ser una secuencia consecutiva desde cero; no se guardó nada."));
+            }
+
+            if (orderById.Count != expectedById.Count || orderById.Keys.Any(id => !expectedById.ContainsKey(id)))
+                return NotCommitted(BudgetOperationResult.Failed("El lote debe incluir exactamente las columnas de la configuración esperada."));
+            if (orderById.Values.Distinct().Count() != orderById.Count)
+                return NotCommitted(BudgetOperationResult.Failed("El lote de orden contiene posiciones repetidas; no se guardó nada."));
+
+            return Execute(factory, databasePath, projectId, context =>
+            {
+                if (!string.Equals(context.Database.ProviderName, "Microsoft.EntityFrameworkCore.Sqlite", StringComparison.Ordinal))
+                    return BudgetWriteStep<IReadOnlyList<BudgetColumnSnapshot>>.Abort(
+                        BudgetOperationResult.Failed("El guardado de orden con snapshot solo está soportado por SQLite."));
+                if (!ProjectExists(context, projectId))
+                    return Conflict("El proyecto ya no existe en la base; la vista debe recargarse.");
+
+                var actuales = context.ColumnasPersonalizadas
+                    .Where(c => c.ProyectoId == projectId)
+                    .ToList();
+                if (actuales.Count != expectedById.Count
+                    || actuales.Any(actual => !expectedById.TryGetValue(actual.Id, out var esperado)
+                        || !SameConfiguration(esperado, BudgetColumnSnapshot.FromEntity(actual))))
+                    return Conflict("La configuración de columnas cambió desde que se cargó; recargue antes de guardar el orden.");
+
+                foreach (var actual in actuales)
+                    actual.Orden = orderById[actual.Id];
+
+                return actuales.Any(actual => actual.Orden != expectedById[actual.Id].Orden)
+                    ? CommittedAfterSave(context, projectId)
+                    : NoChanges(context, projectId);
+            });
+        }
+
+        private static bool SameConfiguration(BudgetColumnSnapshot left, BudgetColumnSnapshot right)
+        {
+            return left.Id == right.Id
+                && left.ProyectoId == right.ProyectoId
+                && left.Nombre == right.Nombre
+                && left.NombreInterno == right.NombreInterno
+                && left.TipoColumna == right.TipoColumna
+                && left.TipoDato == right.TipoDato
+                && left.Formula == right.Formula
+                && left.Visible == right.Visible
+                && left.Imprimible == right.Imprimible
+                && left.AnchoColumna == right.AnchoColumna
+                && left.Orden == right.Orden
+                && left.Totalizar == right.Totalizar
+                && left.CondicionTotalizacion == right.CondicionTotalizacion
+                && left.FormatoNumerico == right.FormatoNumerico
+                && left.FormatoFecha == right.FormatoFecha
+                && left.Alineacion == right.Alineacion
+                && left.NombreFuente == right.NombreFuente
+                && left.TamanoFuente == right.TamanoFuente
+                && left.ColorFuente == right.ColorFuente
+                && left.ColorFondo == right.ColorFondo
+                && left.Negrita == right.Negrita
+                && left.Cursiva == right.Cursiva
+                && left.WrapTexto == right.WrapTexto
+                && left.AlineacionVertical == right.AlineacionVertical
+                && left.FechaModificacion == right.FechaModificacion;
+        }
+
         /// <summary>Aplica el formato individual completo a UNA columna del proyecto.</summary>
         public static BudgetColumnConfigurationResult ApplyColumnFormat(
             IProjectDbContextFactory factory,

@@ -6,8 +6,10 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Data.Sqlite;
 using System.Globalization;
 using SOPRO.Application.Services;
+using SOPRO.Application.Models.Presupuesto;
 using SOPRO.Core.Entities;
 using SOPRO.Data.Factories;
 
@@ -84,6 +86,7 @@ namespace Sopro.DesktopPoc
                 var origenTrabajo = Path.Combine(workspace, "origen-trabajo", "proyecto-sintetico-vial-demo.db");
                 Directory.CreateDirectory(Path.GetDirectoryName(origenTrabajo)!);
                 File.Copy(PocProjectController.FindDefaultFixturePath(), origenTrabajo, overwrite: true);
+                PrepararColumnasPersonalizadasDePrueba(origenTrabajo);
                 window.TxtOrigen.Text = origenTrabajo;
                 window.BtnPreparar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 if (!EsperarHasta(
@@ -108,21 +111,27 @@ namespace Sopro.DesktopPoc
                 try
                 {
                     grid.SelectedIndex = 0;
-                    grid.CurrentColumn = grid.Columns.First();
+                    var visibleColumns = grid.Columns.Where(column => column.IsVisible)
+                        .OrderBy(column => column.DisplayIndex).ToArray();
+                    grid.CurrentColumn = visibleColumns[0];
+                    var nextVisibleColumn = visibleColumns.Skip(1).FirstOrDefault();
                     grid.Focus();
                     window.KeyPress(Key.Right, RawInputModifiers.None);
                     Dispatcher.UIThread.RunJobs();
-                    var rightMoved = grid.CurrentColumn?.DisplayIndex == 1;
+                    var rightMoved = nextVisibleColumn is null || grid.CurrentColumn == nextVisibleColumn;
 
                     window.KeyPress(Key.Down, RawInputModifiers.None);
                     Dispatcher.UIThread.RunJobs();
                     var downMoved = grid.SelectedIndex == 1;
+                    var editableColumns = visibleColumns.Where(column => !column.IsReadOnly).ToArray();
+                    if (editableColumns.Length > 1)
+                        grid.CurrentColumn = editableColumns[0];
                     window.KeyPress(Key.Tab, RawInputModifiers.None);
                     Dispatcher.UIThread.RunJobs();
-                    var tabMoved = grid.CurrentColumn?.DisplayIndex == 2;
+                    var tabMoved = editableColumns.Length < 2 || grid.CurrentColumn == editableColumns[1];
                     window.KeyPress(Key.Tab, RawInputModifiers.Shift);
                     Dispatcher.UIThread.RunJobs();
-                    var shiftTabMoved = grid.CurrentColumn?.DisplayIndex == 1;
+                    var shiftTabMoved = editableColumns.Length < 2 || grid.CurrentColumn == editableColumns[0];
 
                     // Enter/Escape are delivered through Avalonia's headless input
                     // pipeline. Inline editor behavior is not asserted: Avalonia
@@ -204,12 +213,40 @@ namespace Sopro.DesktopPoc
 
             Step(ref passed, "2c. Orden inicial de columnas", () =>
             {
-                string[] expected = { "Tipo", "Clave", "Descripción", "Unidad", "Cantidad", "P.U.", "Importe" };
-                string[] actual = window.GridPresupuesto.Columns
-                    .Select(column => column.Header?.ToString() ?? string.Empty).ToArray();
+                var definitions = controller.LoadColumnDefinitions()
+                    .Where(definition => !definition.IsFillColumn).ToArray();
+                string[] expected = definitions
+                    .Where(definition => definition.IsVisible && !definition.IsFillColumn)
+                    .Select(definition => definition.SourceColumn?.NombreInterno ?? definition.NombreInterno)
+                    .ToArray();
+                string[] actual = window.ColumnasVisibles.ToArray();
+                var actualAll = window.GridPresupuesto.Columns
+                    .OrderBy(column => column.DisplayIndex)
+                    .Select(column => column.SortMemberPath ?? string.Empty)
+                    .ToArray();
+                var expectedAll = definitions
+                    .Select(IdentityForDefinition)
+                    .ToArray();
+                var hiddenExpected = definitions
+                    .Where(definition => !definition.IsVisible)
+                    .Select(definition => definition.SourceColumn?.NombreInterno ?? definition.NombreInterno)
+                    .ToHashSet(StringComparer.Ordinal);
+                var hiddenPreserved = hiddenExpected.All(name => definitions
+                    .Where(definition => !definition.IsVisible)
+                    .Any(definition => (definition.SourceColumn?.NombreInterno ?? definition.NombreInterno) == name
+                        && actualAll.Contains(IdentityForDefinition(definition), StringComparer.Ordinal)));
+                var customVisible = definitions.Any(definition =>
+                    definition.SourceColumn?.NombreInterno == "PocCustomVisible" && definition.IsVisible);
+                var customHidden = definitions.Any(definition =>
+                    definition.SourceColumn?.NombreInterno == "PocCustomHidden" && !definition.IsVisible);
                 return actual.SequenceEqual(expected)
-                    ? "Orden visible confirmado: Tipo, Clave, Descripción, Unidad, Cantidad, P.U., Importe"
-                    : $"FALLO: orden visible inesperado: {string.Join(" → ", actual)}";
+                    && actualAll.SequenceEqual(expectedAll)
+                    && hiddenPreserved
+                    && customVisible && customHidden
+                    ? $"Orden canónico y {hiddenExpected.Count} columnas ocultas preservados; "
+                      + "custom visible/hidden intercaladas; "
+                      + $"{actual.Length} visibles"
+                    : $"FALLO: total={string.Join(" → ", actualAll)}; visibles={string.Join(" → ", actual)}";
             });
 
             Step(ref passed, "2d. Reordenamiento visible: copia, pegado, barreras y límites", () =>
@@ -387,6 +424,250 @@ namespace Sopro.DesktopPoc
                 }
             });
 
+            Step(ref passed, "2f. Conflicto de configuración no sobrescribe orden", () =>
+            {
+                var factory = new ProjectDbContextFactory();
+                var path = controller.CopyPath ?? throw new InvalidOperationException("No hay copia abierta.");
+                var before = controller.LoadColumnConfiguration();
+                var custom = before.Single(column => column.NombreInterno == "PocCustomVisible");
+                var width = custom.AnchoColumna + 17;
+                var widthResult = BudgetColumnConfigurationService.UpdateWidth(
+                    factory, path, controller.Session!.Project.Id, custom.Id, width);
+                if (!widthResult.IsCommitted)
+                    return $"FALLO: no se pudo preparar conflicto obsoleto ({widthResult.Status})";
+
+                var column = window.GridPresupuesto.Columns.Single(item =>
+                    item.SortMemberPath == "column-id:" + custom.Id.ToString(CultureInfo.InvariantCulture));
+                var lastVisibleIndex = window.GridPresupuesto.Columns
+                    .Where(item => item.IsVisible).Max(item => item.DisplayIndex);
+                column.DisplayIndex = lastVisibleIndex;
+                Dispatcher.UIThread.RunJobs();
+                var conflictLogged = EsperarHasta(
+                    () => ((IEnumerable<string>)window.ListLog.ItemsSource!)
+                        .Any(message => message.Contains("otra operación cambió", StringComparison.OrdinalIgnoreCase))
+                        && !window.OrdenColumnasOcupado,
+                    10_000);
+                if (!conflictLogged)
+                    return "FALLO: no se observó el conflicto stale ni su reconciliación";
+
+                var confirmed = controller.LoadColumnConfiguration()
+                    .OrderBy(item => item.Orden).ThenBy(item => item.Id).ToArray();
+                var confirmedCustom = confirmed.Single(item => item.Id == custom.Id);
+                var expectedVisible = confirmed.Where(item => item.Visible)
+                    .Select(item => "column-id:" + item.Id.ToString(CultureInfo.InvariantCulture)).ToArray();
+                var displayMatches = window.IdentidadesVisibles.SequenceEqual(expectedVisible);
+                if (confirmedCustom.AnchoColumna != width || !displayMatches)
+                    return "FALLO: la reconciliación no restauró el orden confirmado o cambió el ancho concurrente";
+                return "Conflicto detectado; configuración confirmada recargada sin sobrescribir el cambio concurrente";
+            });
+
+            Step(ref passed, "2f-a. Pegado no cruza columna conocida de solo lectura", () =>
+            {
+                var descripcion = window.GridPresupuesto.Columns.Single(column =>
+                    column.Header?.ToString() == "Descripción");
+                var previous = descripcion.IsReadOnly;
+                var before = controller.LoadRows().Select(row => row.Descripcion).ToArray();
+                try
+                {
+                    descripcion.IsReadOnly = true;
+                    window.GridPresupuesto.SelectedIndex = 0;
+                    window.GridPresupuesto.CurrentColumn = descripcion;
+                    clipboardText = "No debe escribirse\tm";
+                    window.GridPresupuesto.Focus();
+                    window.KeyPress(Key.V, RawInputModifiers.Control);
+                    Dispatcher.UIThread.RunJobs();
+                    return before.SequenceEqual(controller.LoadRows().Select(row => row.Descripcion))
+                        ? "Pegado que cruzaría Descripción de solo lectura rechazado sin escritura"
+                        : "FALLO: el pegado modificó una columna configurada de solo lectura";
+                }
+                finally
+                {
+                    descripcion.IsReadOnly = previous;
+                }
+            });
+
+            Step(ref passed, "2g. Guardar orden completo y reabrir", () =>
+            {
+                var before = controller.LoadColumnConfiguration()
+                    .OrderBy(item => item.Orden).ThenBy(item => item.Id).ToArray();
+                var hiddenSlots = before.Select((column, index) => (column, index))
+                    .Where(item => !item.column.Visible).Select(item => item.index).ToArray();
+                var visibleColumns = window.GridPresupuesto.Columns
+                    .Where(item => item.IsVisible).OrderBy(item => item.DisplayIndex).ToArray();
+                if (visibleColumns.Length < 2)
+                    return "FALLO: faltan columnas visibles para reordenar";
+                var requestedVisible = visibleColumns.Select(column => column.SortMemberPath ?? string.Empty).ToArray();
+                (requestedVisible[0], requestedVisible[1]) = (requestedVisible[1], requestedVisible[0]);
+                var savesBefore = ((IEnumerable<string>)window.ListLog.ItemsSource!)
+                    .Count(message => message.Contains("Orden de columnas guardado", StringComparison.Ordinal));
+                var first = visibleColumns[1];
+                var second = visibleColumns[0];
+                first.DisplayIndex = second.DisplayIndex;
+                Dispatcher.UIThread.RunJobs();
+                var saved = EsperarHasta(
+                    () => !window.OrdenColumnasOcupado
+                        && ((IEnumerable<string>)window.ListLog.ItemsSource!)
+                            .Count(message => message.Contains("Orden de columnas guardado", StringComparison.Ordinal))
+                                > savesBefore,
+                    10_000);
+                if (!saved)
+                    return "FALLO: el reordenamiento no quedó confirmado";
+
+                var confirmed = controller.LoadColumnConfiguration()
+                    .OrderBy(item => item.Orden).ThenBy(item => item.Id).ToArray();
+                var confirmedHiddenSlots = confirmed.Select((column, index) => (column, index))
+                    .Where(item => !item.column.Visible).Select(item => item.index).ToArray();
+                var expectedVisible = confirmed.Where(item => item.Visible)
+                    .Select(item => "column-id:" + item.Id.ToString(CultureInfo.InvariantCulture)).ToArray();
+                var hiddenIdsBefore = before.Where(item => !item.Visible).Select(item => item.Id).ToArray();
+                var hiddenIdsAfter = confirmed.Where(item => !item.Visible).Select(item => item.Id).ToArray();
+                if (!hiddenSlots.SequenceEqual(confirmedHiddenSlots)
+                    || !hiddenIdsBefore.SequenceEqual(hiddenIdsAfter)
+                    || !requestedVisible.SequenceEqual(expectedVisible)
+                    || !window.IdentidadesVisibles.SequenceEqual(expectedVisible)
+                    || !ConfigurationUnchangedExceptOrder(before, confirmed))
+                    return "FALLO: la permutación no conservó los slots de ocultas y el orden visible";
+
+                window.BtnCerrar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                window.BtnReabrir.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!EsperarHasta(() => controller.IsSessionOpen && window.GridPresupuesto.IsEnabled, 10_000))
+                    return "FALLO: no se pudo reabrir la copia tras guardar orden";
+                var reopened = controller.LoadColumnConfiguration()
+                    .OrderBy(item => item.Orden).ThenBy(item => item.Id).ToArray();
+                var reopenedVisible = reopened.Where(item => item.Visible)
+                    .Select(item => "column-id:" + item.Id.ToString(CultureInfo.InvariantCulture)).ToArray();
+                return hiddenIdsBefore.SequenceEqual(reopened.Where(item => !item.Visible).Select(item => item.Id))
+                    && hiddenSlots.SequenceEqual(reopened.Select((column, index) => (column, index))
+                        .Where(item => !item.column.Visible).Select(item => item.index))
+                    && window.IdentidadesVisibles.SequenceEqual(reopenedVisible)
+                    && ConfigurationUnchangedExceptOrder(before, reopened)
+                    ? "Orden completo confirmado tras cerrar/reabrir; ocultas intercaladas conservadas"
+                    : "FALLO: el orden configurado no sobrevivió a reabrir la copia";
+            });
+
+            var visibleOrderBeforePasteRegression = window.GridPresupuesto.Columns
+                .Where(column => column.IsVisible).OrderBy(column => column.DisplayIndex)
+                .Select(column => column.SortMemberPath ?? string.Empty).ToArray();
+            Step(ref passed, "2h. Regresión pegado Unidad→Descripción→Cantidad (claves 1–2 a 4–5)", () =>
+            {
+                var rows = window.GridPresupuesto.ItemsSource!.Cast<PocBudgetRow>().ToArray();
+                PocBudgetRow Row(string key) => rows.Single(row => row.Clave == key && row.EditableCantidad);
+                var sourceOne = Row("1");
+                var sourceTwo = Row("2");
+                var targetFour = Row("4");
+                var targetFive = Row("5");
+                var unidad = Column(window, "Unidad");
+                var descripcion = Column(window, "Descripción");
+                var cantidad = Column(window, "Cantidad");
+
+                unidad.DisplayIndex = 0;
+                descripcion.DisplayIndex = 1;
+                cantidad.DisplayIndex = 2;
+                Dispatcher.UIThread.RunJobs();
+                if (!EsperarHasta(() => !window.OrdenColumnasOcupado, 10_000))
+                    return "FALLO: no se confirmó el orden de columnas de la reproducción";
+
+                void Click(PocBudgetRow row, string header, RawInputModifiers modifiers)
+                {
+                    var point = PointForCell(window, row, header);
+                    window.MouseDown(point, MouseButton.Left, modifiers);
+                    window.MouseUp(point, MouseButton.Left, modifiers);
+                    Dispatcher.UIThread.RunJobs();
+                }
+                Click(sourceOne, "Unidad", RawInputModifiers.None);
+                Click(sourceTwo, "Cantidad", RawInputModifiers.Shift);
+                window.GridPresupuesto.Focus();
+                window.KeyPress(Key.C, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                var expectedClipboard = string.Join("\n",
+                    $"{sourceOne.Unidad}\t{sourceOne.Descripcion}\t{sourceOne.Cantidad}",
+                    $"{sourceTwo.Unidad}\t{sourceTwo.Descripcion}\t{sourceTwo.Cantidad}");
+                if (clipboardText != expectedClipboard)
+                    return $"FALLO: Ctrl+C no produjo el 2×3 visual esperado. Recibido: {clipboardText}";
+
+                var copyLines = clipboardText.Split('\n').Select(line => line.Split('\t')).ToArray();
+                window.GridPresupuesto.SelectedItem = targetFour;
+                window.GridPresupuesto.CurrentColumn = unidad;
+                Dispatcher.UIThread.RunJobs();
+                window.GridPresupuesto.Focus();
+                window.KeyPress(Key.V, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                if (!EsperarHasta(() => ((IEnumerable<string>)window.ListLog.ItemsSource!)
+                        .Any(message => message.Contains("Pegado de Unidad confirmado en la base y grilla actualizada.",
+                            StringComparison.Ordinal)), 10_000))
+                    return "FALLO: la interfaz no registró juntas la confirmación y la actualización visual";
+                if (!EsperarHasta(() => controller.LoadRows().Any(row =>
+                        row.Clave == "4" && row.Unidad == copyLines[0][0]
+                        && row.Descripcion == copyLines[0][1]
+                        && row.Cantidad == copyLines[0][2]), 10_000))
+                    return "FALLO: el pegado no quedó en la base al inspeccionar la fila clave 4";
+                var persisted = controller.LoadRows();
+                var firstTarget = persisted.Single(row => row.Clave == "4");
+                var secondTarget = persisted.Single(row => row.Clave == "5");
+                if (firstTarget.Unidad != copyLines[0][0] || firstTarget.Descripcion != copyLines[0][1]
+                    || firstTarget.Cantidad != copyLines[0][2]
+                    || secondTarget.Unidad != copyLines[1][0] || secondTarget.Descripcion != copyLines[1][1]
+                    || secondTarget.Cantidad != copyLines[1][2])
+                    return "FALLO: la base no contiene los seis valores esperados tras pegar";
+
+                window.GridPresupuesto.ScrollIntoView(targetFour, unidad);
+                window.GridPresupuesto.ScrollIntoView(targetFive, cantidad);
+                Dispatcher.UIThread.RunJobs();
+                var headerCenters = window.GridPresupuesto.GetVisualDescendants()
+                    .OfType<DataGridColumnHeader>()
+                    .Where(header => header.Content is PocGridHeader)
+                    .Select(header => (Identity: ((PocGridHeader)header.Content!).ColumnIdentity,
+                        Center: OffsetToTopLevel(header, window).X + header.Bounds.Width / 2))
+                    .ToArray();
+                var rendered = window.GridPresupuesto.GetVisualDescendants().OfType<DataGridCell>()
+                    .Where(cell => cell.DataContext is PocBudgetRow)
+                    .SelectMany(cell => cell.GetVisualDescendants().OfType<TextBlock>()
+                        .Select(text =>
+                        {
+                            var center = OffsetToTopLevel(cell, window).X + cell.Bounds.Width / 2;
+                            var identity = headerCenters.OrderBy(item => Math.Abs(item.Center - center))
+                                .First().Identity;
+                            return (Row: (PocBudgetRow)cell.DataContext!, Identity: identity, Text: text.Text);
+                        }))
+                    .ToArray();
+                bool IsRendered(PocBudgetRow row, DataGridColumn column, string value)
+                    => rendered.Any(item => ReferenceEquals(item.Row, row)
+                        && item.Identity == column.SortMemberPath && item.Text == value);
+                if (!IsRendered(targetFour, unidad, copyLines[0][0])
+                    || !IsRendered(targetFour, descripcion, copyLines[0][1])
+                    || !IsRendered(targetFour, cantidad, copyLines[0][2])
+                    || !IsRendered(targetFive, unidad, copyLines[1][0])
+                    || !IsRendered(targetFive, descripcion, copyLines[1][1])
+                    || !IsRendered(targetFive, cantidad, copyLines[1][2]))
+                {
+                    var visibleDump = string.Join(" | ", rendered
+                        .Where(item => ReferenceEquals(item.Row, targetFour) || ReferenceEquals(item.Row, targetFive))
+                        .Select(item => $"{item.Row.Clave}/{item.Identity}=\"{item.Text}\""));
+                    return "FALLO: base y VM contienen valores, pero TextBlocks renderizados no coinciden. "
+                        + $"VM4={targetFour.Unidad}|{targetFour.Descripcion}|{targetFour.Cantidad}; "
+                        + $"VM5={targetFive.Unidad}|{targetFive.Descripcion}|{targetFive.Cantidad}; "
+                        + $"UI={visibleDump}";
+                }
+
+                window.BtnCerrar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                window.BtnReabrir.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!EsperarHasta(() => controller.IsSessionOpen && window.GridPresupuesto.IsEnabled, 10_000))
+                    return "FALLO: no se pudo reabrir tras la reproducción";
+                var reopened = controller.LoadRows();
+                return reopened.Single(row => row.Clave == "4").Unidad == copyLines[0][0]
+                    && reopened.Single(row => row.Clave == "5").Cantidad == copyLines[1][2]
+                    ? "El TSV 2×3 se leyó, confirmó seis celdas en SQLite, repintó TextBlocks y sobrevivió a reabrir"
+                    : "FALLO: los datos no sobrevivieron a cerrar/reabrir";
+            });
+            var columnsAfterPasteRegression = window.GridPresupuesto.Columns.ToArray()
+                .Where(column => column.IsVisible).ToDictionary(column => column.SortMemberPath ?? string.Empty);
+            for (var i = 0; i < visibleOrderBeforePasteRegression.Length; i++)
+                columnsAfterPasteRegression[visibleOrderBeforePasteRegression[i]].DisplayIndex = i;
+            Dispatcher.UIThread.RunJobs();
+            EsperarHasta(() => !window.OrdenColumnasOcupado, 10_000);
+
             Step(ref passed, "3. Selección y navegación por teclado (flechas)", () =>
             {
                 window.GridPresupuesto.Focus();
@@ -444,7 +725,7 @@ namespace Sopro.DesktopPoc
                 Dispatcher.UIThread.RunJobs();
                 var expectedDiscontinuous = $"{rows[0].Descripcion}\t\n\t{rows[1].Unidad}";
                 if (clipboardText != expectedDiscontinuous)
-                    return $"FALLO: Ctrl/copia discontinua; esperado \"{expectedDiscontinuous}\", recibido \"{clipboardText}\"";
+                    return $"FALLO: Ctrl/C copia discontinua; esperado \"{expectedDiscontinuous}\", recibido \"{clipboardText}\"";
 
                 var dragStart = PointForCell(window, rows[0], "Descripción");
                 var dragEnd = PointForCell(window, rows[1], "Unidad");
@@ -457,9 +738,55 @@ namespace Sopro.DesktopPoc
                 Dispatcher.UIThread.RunJobs();
                 var afterRelease = window.GridPresupuesto.GetVisualDescendants().OfType<DataGridCell>()
                     .Count(cell => cell.Classes.Contains("poc-cell-selected"));
-                return draggedRange == 4 && afterRelease == 4
-                    ? "Clic/Shift/Ctrl y arrastre entre celdas realizadas forman rangos lógicos; la selección persiste tras liberar captura"
-                    : $"FALLO: arrastre marcó {draggedRange} celdas y tras liberar quedaron {afterRelease}";
+                if (draggedRange != 4 || afterRelease != 4)
+                    return $"FALLO: arrastre marcó {draggedRange} celdas y tras liberar quedaron {afterRelease}";
+
+                var customId = controller.LoadColumnConfiguration()
+                    .Single(column => column.NombreInterno == "PocCustomVisible").Id;
+                var customIdentity = "column-id:" + customId.ToString(CultureInfo.InvariantCulture);
+                var customColumn = window.GridPresupuesto.Columns.Single(column =>
+                    column.SortMemberPath == customIdentity);
+                customColumn.DisplayIndex = window.GridPresupuesto.Columns
+                    .Where(column => column.IsVisible).Min(column => column.DisplayIndex);
+                Dispatcher.UIThread.RunJobs();
+                if (!EsperarHasta(() => !window.OrdenColumnasOcupado, 10_000))
+                    return "FALLO: el reordenamiento con encabezado duplicado no terminó";
+
+                customColumn.Header = new PocGridHeader("Descripción", customIdentity);
+                rows[0].Display.ValuesByInternalName["PocCustomVisible"] = "celda personalizada A";
+                rows[1].Display.ValuesByInternalName["PocCustomVisible"] = "celda personalizada B";
+                var customStart = PointForColumnIdentity(window, rows[0], customIdentity);
+                var customEnd = PointForColumnIdentity(window, rows[1], customIdentity);
+                window.MouseDown(customStart, MouseButton.Left, RawInputModifiers.None);
+                window.MouseUp(customStart, MouseButton.Left, RawInputModifiers.None);
+                window.MouseDown(customEnd, MouseButton.Left, RawInputModifiers.Shift);
+                window.MouseUp(customEnd, MouseButton.Left, RawInputModifiers.Shift);
+                Dispatcher.UIThread.RunJobs();
+                window.GridPresupuesto.Focus();
+                window.KeyPress(Key.C, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                if (clipboardText != "celda personalizada A\ncelda personalizada B")
+                    return $"FALLO: selección/copia con encabezado duplicado resolvió otra columna ({clipboardText})";
+
+                var customPoint = PointForColumnIdentity(window, rows[0], customIdentity);
+                var builtinDescription = window.GridPresupuesto.Columns.Single(column =>
+                    column.Header?.ToString() == "Descripción"
+                    && column.SortMemberPath != customIdentity);
+                var builtinPoint = PointForColumnIdentity(window, rows[1], builtinDescription.SortMemberPath!);
+                window.MouseDown(customPoint, MouseButton.Left, RawInputModifiers.None);
+                window.MouseUp(customPoint, MouseButton.Left, RawInputModifiers.None);
+                window.MouseDown(builtinPoint, MouseButton.Left, RawInputModifiers.Control);
+                window.MouseUp(builtinPoint, MouseButton.Left, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                window.GridPresupuesto.Focus();
+                window.KeyPress(Key.C, RawInputModifiers.Control);
+                Dispatcher.UIThread.RunJobs();
+                var expectedDuplicateHeaders = $"celda personalizada A\t\n\t{rows[1].Descripcion}";
+                if (clipboardText != expectedDuplicateHeaders)
+                    return $"FALLO: copia discontinua con encabezados duplicados; esperado \"{expectedDuplicateHeaders}\", recibido \"{clipboardText}\"";
+                customColumn.Header = new PocGridHeader("Descripción personalizada", customIdentity);
+                return "Clic/Shift/Ctrl, copia TSV discontinua con huecos y encabezados duplicados conserva "
+                    + "las identidades de columna y actualiza el portapapeles";
             });
 
             Step(ref passed, "4. Pegado de texto/cantidad: validación cultural, lote, vacíos y atomicidad", () =>
@@ -630,7 +957,7 @@ namespace Sopro.DesktopPoc
                         || mxValido[start + 1].Concepto.Cantidad != 2.5m)
                         return "FALLO: pegado numérico es-MX no conservó los decimales estrictos";
                     if (window.GridPresupuesto.SelectedIndex != start
-                        || (window.GridPresupuesto.CurrentColumn?.Header as string) != "Cantidad")
+                        || window.GridPresupuesto.CurrentColumn?.Header?.ToString() != "Cantidad")
                         return "FALLO: el pegado cambió la posición de la selección";
                     if (mxValido[start].Concepto.CostoDirectoTotal == costoAnterior1
                         && mxValido[start + 1].Concepto.CostoDirectoTotal == costoAnterior2)
@@ -755,6 +1082,43 @@ namespace Sopro.DesktopPoc
             return passed ? 0 : 1;
         }
 
+        private static string IdentityForDefinition(BudgetGridColumnDefinition definition)
+            => definition.SourceColumn is { Id: > 0 } source
+                ? "column-id:" + source.Id.ToString(CultureInfo.InvariantCulture)
+                : "column-name:" + (definition.SourceColumn?.NombreInterno ?? definition.NombreInterno);
+
+        private static bool ConfigurationUnchangedExceptOrder(
+            IReadOnlyList<BudgetColumnSnapshot> expected,
+            IReadOnlyList<BudgetColumnSnapshot> actual)
+        {
+            var byId = actual.ToDictionary(column => column.Id);
+            return expected.Count == actual.Count && expected.All(column =>
+                byId.TryGetValue(column.Id, out var confirmed)
+                && column.ProyectoId == confirmed.ProyectoId
+                && column.Nombre == confirmed.Nombre
+                && column.NombreInterno == confirmed.NombreInterno
+                && column.TipoColumna == confirmed.TipoColumna
+                && column.TipoDato == confirmed.TipoDato
+                && column.Formula == confirmed.Formula
+                && column.Visible == confirmed.Visible
+                && column.Imprimible == confirmed.Imprimible
+                && column.AnchoColumna == confirmed.AnchoColumna
+                && column.Totalizar == confirmed.Totalizar
+                && column.CondicionTotalizacion == confirmed.CondicionTotalizacion
+                && column.FormatoNumerico == confirmed.FormatoNumerico
+                && column.FormatoFecha == confirmed.FormatoFecha
+                && column.Alineacion == confirmed.Alineacion
+                && column.NombreFuente == confirmed.NombreFuente
+                && column.TamanoFuente == confirmed.TamanoFuente
+                && column.ColorFuente == confirmed.ColorFuente
+                && column.ColorFondo == confirmed.ColorFondo
+                && column.Negrita == confirmed.Negrita
+                && column.Cursiva == confirmed.Cursiva
+                && column.WrapTexto == confirmed.WrapTexto
+                && column.AlineacionVertical == confirmed.AlineacionVertical
+                && column.FechaModificacion == confirmed.FechaModificacion);
+        }
+
         private static int FilasVisibles(MainWindow window)
             => window.GridPresupuesto.ItemsSource is System.Collections.IEnumerable items
                 ? items.Cast<object>().Count()
@@ -769,6 +1133,26 @@ namespace Sopro.DesktopPoc
             var grid = window.GridPresupuesto;
             var headerControl = grid.GetVisualDescendants().OfType<DataGridColumnHeader>()
                 .First(control => control.Content?.ToString() == header);
+            var headerOrigin = OffsetToTopLevel(headerControl, window);
+            var x = headerOrigin.X + headerControl.Bounds.Width / 2;
+            var cell = grid.GetVisualDescendants().OfType<DataGridCell>()
+                .First(control => ReferenceEquals(control.DataContext, row)
+                    && OffsetToTopLevel(control, window).X + control.Bounds.Width / 2 >= headerOrigin.X
+                    && OffsetToTopLevel(control, window).X + control.Bounds.Width / 2
+                        <= headerOrigin.X + headerControl.Bounds.Width);
+            var origin = OffsetToTopLevel(cell, window);
+            return new(x, origin.Y + cell.Bounds.Height / 2);
+        }
+
+        private static Avalonia.Point PointForColumnIdentity(
+            MainWindow window,
+            PocBudgetRow row,
+            string columnIdentity)
+        {
+            var grid = window.GridPresupuesto;
+            var headerControl = grid.GetVisualDescendants().OfType<DataGridColumnHeader>()
+                .Single(control => control.Content is PocGridHeader header
+                    && header.ColumnIdentity == columnIdentity);
             var headerOrigin = OffsetToTopLevel(headerControl, window);
             var x = headerOrigin.X + headerControl.Bounds.Width / 2;
             var cell = grid.GetVisualDescendants().OfType<DataGridCell>()
@@ -831,6 +1215,59 @@ namespace Sopro.DesktopPoc
 
         private static void Step(ref bool passed, string title, Func<string> action)
             => Check(ref passed, title, action);
+
+        private static void PrepararColumnasPersonalizadasDePrueba(string databasePath)
+        {
+            var factory = new ProjectDbContextFactory();
+            int projectId;
+            using (var context = factory.CreateReadOnly(databasePath))
+                projectId = context.Proyectos.Select(project => project.Id).First();
+
+            var visible = BudgetColumnConfigurationService.AddColumn(
+                factory, databasePath, projectId, new BudgetColumnDefinitionDto
+                {
+                    Nombre = "Descripción personalizada",
+                    NombreInterno = "PocCustomVisible",
+                    TipoColumna = TipoColumnaPersonalizada.Personal,
+                    TipoDato = TipoDatoColumna.Texto,
+                    Visible = true,
+                    AnchoColumna = 120
+                });
+            if (!visible.IsCommitted)
+                throw new InvalidOperationException("No se pudo sembrar la columna personalizada visible del fixture temporal: "
+                    + visible.Message);
+
+            var hidden = BudgetColumnConfigurationService.AddColumn(
+                factory, databasePath, projectId, new BudgetColumnDefinitionDto
+                {
+                    Nombre = "Columna oculta PoC",
+                    NombreInterno = "PocCustomHidden",
+                    TipoColumna = TipoColumnaPersonalizada.Personal,
+                    TipoDato = TipoDatoColumna.Texto,
+                    Visible = false,
+                    AnchoColumna = 120
+                });
+            if (!hidden.IsCommitted)
+                throw new InvalidOperationException("No se pudo sembrar la columna personalizada oculta del fixture temporal: "
+                    + hidden.Message);
+
+            var configuration = BudgetColumnConfigurationService.LoadColumns(factory, databasePath, projectId)
+                .OrderBy(column => column.Orden).ThenBy(column => column.Id).ToArray();
+            var visibleId = configuration.Single(column => column.NombreInterno == "PocCustomVisible").Id;
+            var hiddenId = configuration.Single(column => column.NombreInterno == "PocCustomHidden").Id;
+            var ids = configuration.Select(column => column.Id).ToList();
+            ids.Remove(hiddenId);
+            ids.Insert(1, hiddenId);
+            ids.Remove(visibleId);
+            ids.Insert(Math.Min(3, ids.Count), visibleId);
+            var entries = ids.Select((id, order) => new BudgetColumnOrderEntry(id, order)).ToArray();
+            var reordered = BudgetColumnConfigurationService.UpdateOrderIfUnchanged(
+                factory, databasePath, projectId, configuration, entries);
+            if (!reordered.IsCommitted)
+                throw new InvalidOperationException("No se pudo sembrar el orden intercalado del fixture temporal: "
+                    + reordered.Message);
+            SqliteConnection.ClearAllPools();
+        }
 
         private static string? GetOption(string[] args, string optionName)
         {

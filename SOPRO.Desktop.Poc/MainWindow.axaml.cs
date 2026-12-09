@@ -2,21 +2,20 @@ using System.Collections.ObjectModel;
 using System.Reflection;
 using System.Threading.Tasks;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.Data;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using SOPRO.Application.Models.Presupuesto;
+using SOPRO.Application.Services;
 
 namespace Sopro.DesktopPoc
 {
     public partial class MainWindow : Window
     {
-        private const string HeaderDescripcion = "Descripción";
-        private const string HeaderCantidad = "Cantidad";
-        private const string HeaderUnidad = "Unidad";
-        private const string HeaderClave = "Clave";
 
         private readonly PocProjectController _controller = new();
         private readonly ObservableCollection<string> _log = [];
@@ -24,6 +23,17 @@ namespace Sopro.DesktopPoc
         private readonly Func<Task<string?>> _readClipboard;
         private readonly Func<string, Task> _writeClipboard;
         private readonly CellSelectionBehavior _cellSelection;
+        private readonly Dictionary<DataGridColumn, string> _columnInternalNames = [];
+        private readonly Dictionary<string, string> _internalNameByIdentity = new(StringComparer.Ordinal);
+        private readonly Dictionary<DataGridColumn, int> _columnIds = [];
+        private IReadOnlyList<BudgetGridColumnDefinition> _columnDefinitions = [];
+        private IReadOnlyList<BudgetColumnSnapshot> _orderSnapshot = [];
+        private bool _restoringColumns;
+        private bool _orderCommitScheduled;
+        private bool _orderWriteInFlight;
+        private bool _orderReconciliationRequired;
+        private bool _closing;
+        private int _sessionGeneration;
         private bool _editando;
         private bool _altaConceptoEnCurso;
 
@@ -48,8 +58,10 @@ namespace Sopro.DesktopPoc
             _cellSelection = new CellSelectionBehavior(
                 GridPresupuesto,
                 row => ((PocBudgetRow)row).ConceptId.ToString(System.Globalization.CultureInfo.InvariantCulture),
-                (row, column) => GetVisibleCellValue((PocBudgetRow)row, column));
+                (row, identity) => ((PocBudgetRow)row).GetValue(_internalNameByIdentity.GetValueOrDefault(identity, identity)),
+                ColumnIdentity);
             GridPresupuesto.CellEditEnding += OnCellEditEnding;
+            GridPresupuesto.ColumnDisplayIndexChanged += (_, _) => ProgramarGuardadoOrdenColumnas();
             GridPresupuesto.BeginningEdit += OnBeginningEdit;
             GridPresupuesto.AddHandler(
                 InputElement.KeyDownEvent,
@@ -65,6 +77,7 @@ namespace Sopro.DesktopPoc
             BtnElegirApu.Click += OnElegirApu;
             BtnConsultarApu.Click += OnConsultarApu;
 
+            CargarColumnas(BudgetLoadService.BuildTemporaryBaseColumnDefinitions());
             MostrarFixturePorDefecto();
             EstablecerEstado(preparando: false);
             Log("Prototipo listo. Elige un proyecto de prueba y prepara la copia.");
@@ -72,13 +85,16 @@ namespace Sopro.DesktopPoc
 
         protected override void OnClosing(WindowClosingEventArgs e)
         {
-            if (DebeCancelarCierre(_altaConceptoEnCurso))
+            if (DebeCancelarCierre(
+                    _altaConceptoEnCurso || _orderWriteInFlight || _orderCommitScheduled))
             {
                 e.Cancel = true;
-                Log("No se puede cerrar la ventana mientras se agrega un concepto. Espera a que termine la operación.");
+                Log("No se puede cerrar mientras hay una escritura del presupuesto o del orden de columnas en curso. Espera a que termine.");
                 return;
             }
 
+            _closing = true;
+            _sessionGeneration++;
             // El cierre de la ventana cierra la sesión: libera contexto y candado
             // y evita dejar el proyecto bloqueado o con residuos en el workspace.
             try
@@ -128,7 +144,8 @@ namespace Sopro.DesktopPoc
         {
             BtnPreparar.IsEnabled = !preparando && !_controller.IsSessionOpen;
             BtnElegirOrigen.IsEnabled = !preparando && !_controller.IsSessionOpen;
-            BtnCerrar.IsEnabled = !preparando && _controller.IsSessionOpen;
+            BtnCerrar.IsEnabled = !preparando && _controller.IsSessionOpen
+                && !_orderWriteInFlight && !_orderCommitScheduled;
             BtnReabrir.IsEnabled = !preparando && !_controller.IsSessionOpen && _controller.CopyPath is not null;
             BtnVerificarBloqueo.IsEnabled = !preparando && _controller.IsSessionOpen;
             BtnAgregarConcepto.IsEnabled = !preparando && _controller.IsSessionOpen;
@@ -198,10 +215,12 @@ namespace Sopro.DesktopPoc
             try
             {
                 var snapshot = await Task.Run(() => _controller.PrepareCopyAndOpen(origenSeguro, copyName));
+                _sessionGeneration++;
                 Log($"Copia publicada en el workspace: {snapshot.CopyPath}");
                 Log($"Proyecto abierto con el ciclo de vida existente: \"{snapshot.ProjectName}\" "
                     + $"(esquema soportado {snapshot.SchemaVersion}, IVA {snapshot.ProjectIva})");
                 MostrarSnapshot(snapshot);
+                CargarColumnas();
                 RefrescarFilas();
             }
             catch (Exception ex)
@@ -221,8 +240,14 @@ namespace Sopro.DesktopPoc
 
         private void OnCerrarSesion(object? sender, RoutedEventArgs e)
         {
+            if (_orderWriteInFlight || _orderCommitScheduled)
+            {
+                Log("Espera a que termine el guardado del orden de columnas antes de cerrar la sesión.");
+                return;
+            }
             try
             {
+                _sessionGeneration++;
                 _controller.CloseSession();
                 Log("Sesión cerrada: contexto y candado liberados.");
                 PanelInfo.IsVisible = false;
@@ -245,8 +270,10 @@ namespace Sopro.DesktopPoc
             try
             {
                 var snapshot = await Task.Run(() => _controller.ReopenCopy());
+                _sessionGeneration++;
                 Log($"Copia reabierta: \"{snapshot.ProjectName}\".");
                 MostrarSnapshot(snapshot);
+                CargarColumnas();
                 RefrescarFilas();
             }
             catch (Exception ex)
@@ -417,6 +444,315 @@ namespace Sopro.DesktopPoc
             }
         }
 
+        private void CargarColumnas()
+        {
+            var view = _controller.LoadColumnView();
+            CargarColumnas(view.Definitions, view.Configuration);
+        }
+
+        private void CargarColumnas(
+            IReadOnlyList<BudgetGridColumnDefinition> definitions,
+            IReadOnlyList<BudgetColumnSnapshot>? configuration = null)
+        {
+            _restoringColumns = true;
+            try
+            {
+                _orderSnapshot = configuration?.ToArray()
+                    ?? (_controller.IsSessionOpen
+                        ? _controller.LoadColumnConfiguration()
+                        : Array.Empty<BudgetColumnSnapshot>());
+                _columnDefinitions = definitions;
+                var sourceIds = definitions.Where(definition => !definition.IsFillColumn)
+                    .Select(definition => definition.SourceColumn?.Id ?? 0).Where(id => id > 0).ToArray();
+                var snapshotIds = _orderSnapshot.Select(column => column.Id).ToArray();
+                _orderReconciliationRequired = _controller.IsSessionOpen
+                    && (sourceIds.Length != snapshotIds.Length
+                        || !sourceIds.Order().SequenceEqual(snapshotIds.Order())
+                        || !definitions.Where(definition => !definition.IsFillColumn)
+                            .All(definition => definition.SourceColumn is not null
+                                && _orderSnapshot.Any(snapshot =>
+                                    snapshot.Id == definition.SourceColumn.Id
+                                    && snapshot.NombreInterno == definition.SourceColumn.NombreInterno
+                                    && snapshot.Nombre == definition.SourceColumn.Nombre
+                                    && snapshot.Orden == definition.SourceColumn.Orden
+                                    && snapshot.Visible == definition.SourceColumn.Visible
+                                    && snapshot.AnchoColumna == definition.SourceColumn.AnchoColumna
+                                    && snapshot.ProyectoId == definition.SourceColumn.ProyectoId
+                                    && snapshot.TipoColumna == definition.SourceColumn.TipoColumna
+                                    && snapshot.TipoDato == definition.SourceColumn.TipoDato
+                                    && snapshot.Formula == definition.SourceColumn.Formula
+                                    && snapshot.Imprimible == definition.SourceColumn.Imprimible
+                                    && snapshot.Totalizar == definition.SourceColumn.Totalizar
+                                    && snapshot.CondicionTotalizacion == definition.SourceColumn.CondicionTotalizacion
+                                    && snapshot.FormatoNumerico == definition.SourceColumn.FormatoNumerico
+                                    && snapshot.FormatoFecha == definition.SourceColumn.FormatoFecha
+                                    && snapshot.Alineacion == definition.SourceColumn.Alineacion
+                                    && snapshot.NombreFuente == definition.SourceColumn.NombreFuente
+                                    && snapshot.TamanoFuente == definition.SourceColumn.TamanoFuente
+                                    && snapshot.ColorFuente == definition.SourceColumn.ColorFuente
+                                    && snapshot.ColorFondo == definition.SourceColumn.ColorFondo
+                                    && snapshot.Negrita == definition.SourceColumn.Negrita
+                                    && snapshot.Cursiva == definition.SourceColumn.Cursiva
+                                    && snapshot.WrapTexto == definition.SourceColumn.WrapTexto
+                                    && snapshot.AlineacionVertical == definition.SourceColumn.AlineacionVertical
+                                    && snapshot.FechaModificacion == definition.SourceColumn.FechaModificacion)));
+                GridPresupuesto.Columns.Clear();
+                _columnInternalNames.Clear();
+                _internalNameByIdentity.Clear();
+                _columnIds.Clear();
+                foreach (var definition in _columnDefinitions.Where(column => !column.IsFillColumn))
+                {
+                    var internalName = definition.SourceColumn?.NombreInterno ?? definition.NombreInterno;
+                    var sourceId = definition.SourceColumn?.Id ?? 0;
+                    var identity = sourceId > 0
+                        ? "column-id:" + sourceId.ToString(System.Globalization.CultureInfo.InvariantCulture)
+                        : "column-name:" + internalName;
+                    var supportedEdit = internalName is "Clave" or "Descripcion" or "Unidad" or "Cantidad";
+                    var column = new DataGridTemplateColumn
+                    {
+                        Header = new PocGridHeader(definition.HeaderText, identity),
+                        Width = new DataGridLength(Math.Max(40, definition.Width)),
+                        IsReadOnly = definition.IsReadOnly || !supportedEdit,
+                        CellTemplate = new FuncDataTemplate<PocBudgetRow>((row, _) =>
+                        {
+                            var text = new TextBlock
+                            {
+                                VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center,
+                                Margin = new Avalonia.Thickness(6, 0)
+                            };
+                            text.Bind(TextBlock.TextProperty, new Binding(BindingPathForColumn(internalName)));
+                            if (definition.AlignRight)
+                                text.TextAlignment = Avalonia.Media.TextAlignment.Right;
+                            else if (definition.AlignCenter)
+                                text.TextAlignment = Avalonia.Media.TextAlignment.Center;
+                            return text;
+                        }, supportsRecycling: true),
+                        CellEditingTemplate = supportedEdit && !definition.IsReadOnly
+                            ? new FuncDataTemplate<PocBudgetRow>((row, _) =>
+                            {
+                                var editor = new TextBox
+                                {
+                                    BorderThickness = new Avalonia.Thickness(0),
+                                    Background = Avalonia.Media.Brushes.Transparent,
+                                    MinHeight = 28,
+                                    TextAlignment = definition.AlignRight
+                                        ? Avalonia.Media.TextAlignment.Right
+                                        : Avalonia.Media.TextAlignment.Left
+                                };
+                                editor.Bind(TextBox.TextProperty, new Binding(BindingPathForColumn(internalName)));
+                                return editor;
+                            }, supportsRecycling: true)
+                            : null
+                    };
+                    column.SortMemberPath = identity;
+                    column.IsVisible = definition.IsVisible;
+                    _columnInternalNames[column] = internalName;
+                    _internalNameByIdentity[identity] = internalName;
+                    if (sourceId > 0)
+                        _columnIds[column] = sourceId;
+                    GridPresupuesto.Columns.Add(column);
+                }
+            }
+            catch
+            {
+                _orderReconciliationRequired = true;
+                GridPresupuesto.CanUserReorderColumns = false;
+                GridPresupuesto.Columns.Clear();
+                _columnInternalNames.Clear();
+                _internalNameByIdentity.Clear();
+                _columnIds.Clear();
+                throw;
+            }
+            finally
+            {
+                // Column insertion may publish several intermediate display indexes.
+                _restoringColumns = false;
+            }
+            _cellSelection.Reconcile();
+            GridPresupuesto.CanUserReorderColumns = !_orderReconciliationRequired;
+        }
+
+        private string ColumnIdentity(DataGridColumn column)
+            => column.SortMemberPath ?? _columnInternalNames.GetValueOrDefault(column, string.Empty);
+
+        internal IReadOnlyList<string> ColumnasVisibles
+            => GridPresupuesto.Columns
+                .Where(column => column.IsVisible)
+                .OrderBy(column => column.DisplayIndex)
+                .Select(InternalName)
+                .ToArray();
+
+        internal IReadOnlyList<string> IdentidadesVisibles
+            => GridPresupuesto.Columns
+                .Where(column => column.IsVisible)
+                .OrderBy(column => column.DisplayIndex)
+                .Select(ColumnIdentity)
+                .ToArray();
+
+        internal bool OrdenColumnasOcupado => _orderCommitScheduled || _orderWriteInFlight;
+
+        private void ProgramarGuardadoOrdenColumnas()
+        {
+            if (_restoringColumns || _closing || _orderReconciliationRequired || !_controller.IsSessionOpen
+                || _orderWriteInFlight || _orderCommitScheduled)
+                return;
+            _orderCommitScheduled = true;
+            EstablecerEstado(preparando: false);
+            Dispatcher.UIThread.Post(() =>
+            {
+                _orderCommitScheduled = false;
+                if (_closing || !_controller.IsSessionOpen || _orderWriteInFlight)
+                {
+                    EstablecerEstado(preparando: false);
+                    return;
+                }
+
+                if (!TryBuildCompleteColumnOrder(out var entries))
+                {
+                    Log("El cambio de orden no se guardó: la vista no contiene la configuración completa de columnas reales.");
+                    EstablecerEstado(preparando: false);
+                    return;
+                }
+
+                if (entries.Select(entry => entry.Orden)
+                    .All(index => index < _orderSnapshot.Count
+                        && _orderSnapshot.OrderBy(column => column.Orden).ThenBy(column => column.Id)
+                            .ElementAt(index).Id == entries[index].ColumnId))
+                {
+                    EstablecerEstado(preparando: false);
+                    return;
+                }
+
+                _ = GuardarOrdenColumnasAsync(entries, _sessionGeneration);
+            }, DispatcherPriority.Background);
+        }
+
+        private bool TryBuildCompleteColumnOrder(out IReadOnlyList<BudgetColumnOrderEntry> entries)
+        {
+            entries = Array.Empty<BudgetColumnOrderEntry>();
+            if (_orderSnapshot.Count == 0
+                || _columnDefinitions.Any(definition =>
+                    !definition.IsFillColumn
+                    && (definition.SourceColumn is null || definition.SourceColumn.Id <= 0)))
+                return false;
+
+            var baseline = _orderSnapshot.OrderBy(column => column.Orden)
+                .ThenBy(column => column.Id).ToArray();
+            if (baseline.Length == 0 || _columnIds.Count != baseline.Length)
+                return false;
+
+            var visibleSlots = baseline.Select((column, index) => (column, index))
+                .Where(item => item.column.Visible)
+                .Select(item => item.index)
+                .ToArray();
+            var visibleOrder = GridPresupuesto.Columns
+                .Where(column => column.IsVisible && _columnIds.ContainsKey(column))
+                .OrderBy(column => column.DisplayIndex)
+                .Select(column => _columnIds[column])
+                .ToArray();
+            if (visibleOrder.Length != visibleSlots.Length
+                || visibleOrder.Distinct().Count() != visibleOrder.Length
+                || visibleOrder.Any(id => baseline.All(column => column.Id != id)))
+                return false;
+
+            var completeOrder = baseline.Select(column => column.Id).ToArray();
+            for (var i = 0; i < visibleSlots.Length; i++)
+                completeOrder[visibleSlots[i]] = visibleOrder[i];
+
+            entries = completeOrder
+                .Select((columnId, order) => new BudgetColumnOrderEntry(columnId, order))
+                .ToArray();
+            return true;
+        }
+
+        private async Task GuardarOrdenColumnasAsync(
+            IReadOnlyList<BudgetColumnOrderEntry> entries,
+            int generation)
+        {
+            if (_orderWriteInFlight || _closing || !_controller.IsSessionOpen)
+                return;
+
+            _orderWriteInFlight = true;
+            GridPresupuesto.CanUserReorderColumns = false;
+            EstablecerEstado(preparando: false);
+            try
+            {
+                var expected = _orderSnapshot.ToArray();
+                var result = await Task.Run(() => _controller.UpdateColumnOrder(expected, entries));
+                if (_closing || generation != _sessionGeneration || !_controller.IsSessionOpen)
+                    return;
+
+                if (result.IsCommitted)
+                {
+                    _orderSnapshot = result.ConfirmedColumns
+                        .OrderBy(column => column.Orden).ThenBy(column => column.Id).ToArray();
+                    Log("Orden de columnas guardado de forma atómica; las columnas ocultas conservaron sus posiciones.");
+                    return;
+                }
+
+                Log(result.Status == BudgetOperationStatus.Conflict
+                    ? "El orden no se guardó porque otra operación cambió la configuración de columnas. Se recargará la configuración confirmada."
+                    : result.Status == BudgetOperationStatus.OutcomeUnknown
+                        ? "No se pudo confirmar si el orden quedó guardado. Se consultará la configuración antes de permitir otro intento."
+                        : $"El orden de columnas no se guardó ({result.Status}): {result.Message ?? "sin detalle"}");
+
+                try
+                {
+                    RecargarColumnasConfirmadas();
+                    if (_orderReconciliationRequired)
+                        throw new InvalidOperationException("La vista recargada no coincide con la configuración confirmada.");
+                }
+                catch (Exception reloadException)
+                {
+                    _orderReconciliationRequired = true;
+                    Log($"No se pudo confirmar la configuración de columnas tras el resultado {result.Status}: "
+                        + reloadException.Message + ". No se reintentó.");
+                }
+            }
+            catch (Exception ex)
+            {
+                if (!_closing && generation == _sessionGeneration && _controller.IsSessionOpen)
+                {
+                    Log($"Resultado incierto al guardar el orden de columnas: {ex.Message}. "
+                        + "Se consultará la configuración; no se reintentará.");
+                    try
+                    {
+                        RecargarColumnasConfirmadas();
+                        if (_orderReconciliationRequired)
+                            throw new InvalidOperationException("La vista recargada no coincide con la configuración confirmada.");
+                    }
+                    catch (Exception reloadException)
+                    {
+                        _orderReconciliationRequired = true;
+                        Log($"No se pudo confirmar la configuración tras el resultado incierto: {reloadException.Message}");
+                    }
+                }
+            }
+            finally
+            {
+                _orderWriteInFlight = false;
+                GridPresupuesto.CanUserReorderColumns = !_orderReconciliationRequired;
+                if (!_closing)
+                    EstablecerEstado(preparando: false);
+            }
+        }
+
+        private void RecargarColumnasConfirmadas()
+        {
+            var selectedRowId = GridPresupuesto.SelectedItem is PocBudgetRow row ? row.ConceptId : (int?)null;
+            var currentIdentity = GridPresupuesto.CurrentColumn is { } current
+                ? ColumnIdentity(current)
+                : null;
+            var view = _controller.LoadColumnView();
+            CargarColumnas(view.Definitions, view.Configuration);
+            if (selectedRowId is int id)
+                GridPresupuesto.SelectedItem = _rows.FirstOrDefault(item => item.ConceptId == id);
+            GridPresupuesto.CurrentColumn = GridPresupuesto.Columns.FirstOrDefault(column =>
+                column.IsVisible && ColumnIdentity(column) == currentIdentity)
+                ?? GridPresupuesto.Columns.FirstOrDefault(column => column.IsVisible);
+            _cellSelection.Reconcile();
+        }
+
         /// <summary>
         /// Actualización selectiva a nivel VM: recarga canónica completa
         /// (BudgetLoadService recalcula hojas y totales de agrupadores) y
@@ -515,13 +851,13 @@ namespace Sopro.DesktopPoc
             }
 
             // Enrutado por encabezado: DisplayIndex puede cambiar por reordenamiento.
-            var header = (e.Column.Header as string)?.Trim();
+            var internalName = InternalName(e.Column);
             if (e.EditingElement is not TextBox editor)
             {
                 return;
             }
 
-            if (header == HeaderCantidad)
+            if (internalName == "Cantidad")
             {
                 if (!fila.EditableCantidad)
                 {
@@ -546,7 +882,7 @@ namespace Sopro.DesktopPoc
                 var textoCantidad = editor.Text.Trim();
                 Dispatcher.UIThread.Post(() => AplicarEdicionCantidad(fila, cantidad, textoCantidad), DispatcherPriority.Background);
             }
-            else if (header == HeaderUnidad)
+            else if (internalName == "Unidad")
             {
                 if (!fila.EditableCantidad)
                 {
@@ -566,7 +902,7 @@ namespace Sopro.DesktopPoc
                 var textoUnidad = editor.Text;
                 Dispatcher.UIThread.Post(() => AplicarEdicionTexto(fila, BudgetTextEditField.Unidad, textoUnidad, "Unidad"), DispatcherPriority.Background);
             }
-            else if (header == HeaderDescripcion)
+            else if (internalName == "Descripcion")
             {
                 if (!PocProjectController.TextoPropuestoValido(editor.Text))
                 {
@@ -579,7 +915,7 @@ namespace Sopro.DesktopPoc
                 var textoDescripcion = editor.Text;
                 Dispatcher.UIThread.Post(() => AplicarEdicionTexto(fila, BudgetTextEditField.Descripcion, textoDescripcion, "Descripción"), DispatcherPriority.Background);
             }
-            else if (header == HeaderClave)
+            else if (internalName == "Clave")
             {
                 var clavePropuesta = editor.Text.Trim();
                 Dispatcher.UIThread.Post(() => AplicarAsignacionClave(fila, clavePropuesta), DispatcherPriority.Background);
@@ -692,8 +1028,8 @@ namespace Sopro.DesktopPoc
                 return;
             }
 
-            var header = (GridPresupuesto.CurrentColumn.Header as string)?.Trim();
-            if (header is not (HeaderCantidad or HeaderDescripcion or HeaderUnidad or HeaderClave))
+            var internalName = InternalName(GridPresupuesto.CurrentColumn);
+            if (internalName is not ("Cantidad" or "Descripcion" or "Unidad" or "Clave"))
             {
                 return;
             }
@@ -703,7 +1039,7 @@ namespace Sopro.DesktopPoc
                 return;
             }
 
-            if ((header is HeaderCantidad or HeaderUnidad) && !fila.EditableCantidad)
+            if ((internalName is "Cantidad" or "Unidad") && !fila.EditableCantidad)
             {
                 return;
             }
@@ -737,6 +1073,8 @@ namespace Sopro.DesktopPoc
                 var selectedTsv = _cellSelection.CopyTsv();
                 if (selectedTsv.Length > 0)
                 {
+                    if (!_cellSelection.IsSelectionRectangular())
+                        Log("Se copió una selección discontinua en TSV con celdas vacías; al pegar, esos huecos pueden borrar valores.");
                     try
                     {
                         await _writeClipboard(selectedTsv);
@@ -750,9 +1088,7 @@ namespace Sopro.DesktopPoc
 
                 if (GridPresupuesto.SelectedItem is not PocBudgetRow selectedRow)
                     return true;
-                var visibleValue = GetVisibleCellValue(
-                    selectedRow,
-                    (GridPresupuesto.CurrentColumn.Header as string)?.Trim());
+                var visibleValue = selectedRow.GetValue(InternalName(GridPresupuesto.CurrentColumn));
                 if (visibleValue is not null)
                 {
                     try
@@ -767,13 +1103,19 @@ namespace Sopro.DesktopPoc
                 return true;
             }
 
-            var header = (GridPresupuesto.CurrentColumn.Header as string)?.Trim();
+            var internalName = InternalName(GridPresupuesto.CurrentColumn);
             var orderedColumns = GridPresupuesto.Columns
+                .Where(item => item.IsVisible)
                 .OrderBy(item => item.DisplayIndex)
-                .Select(item => (item.Header?.ToString() ?? string.Empty).Trim())
+                .Select(InternalName)
                 .ToArray();
-            var startIndex = Array.IndexOf(orderedColumns, header);
-            var internalColumns = orderedColumns.Skip(startIndex).Select(InternalColumnName).ToArray();
+            var startIndex = Array.IndexOf(orderedColumns, internalName);
+            var internalColumns = orderedColumns.Skip(startIndex)
+                .Select(name =>
+                {
+                    var column = GridPresupuesto.Columns.First(item => InternalName(item) == name);
+                    return IsEditableInternalName(name) && !column.IsReadOnly ? name : null;
+                }).ToArray();
             if (startIndex < 0 || internalColumns.Length == 0 || internalColumns[0] is null)
             {
                 Log("El pegado debe comenzar en una columna editable.");
@@ -808,11 +1150,18 @@ namespace Sopro.DesktopPoc
             {
                 var columns = internalColumns.Take(width).Select(column => column!).ToArray();
                 var result = _controller.PasteEditableBlock(_rows, GridPresupuesto.SelectedIndex, columns[0], text, columnOrder: columns);
-                Log(result.IsCommitted
-                    ? $"Pegado de {columns[0]} confirmado de forma atómica."
-                    : $"Pegado rechazado ({result.Status}): {result.Message}");
                 if (result.IsCommitted)
-                    RefrescarFilasPreservandoEstado();
+                {
+                    if (RefrescarFilasPreservandoEstado())
+                        Log($"Pegado de {columns[0]} confirmado en la base y grilla actualizada.");
+                    else
+                        Log($"Pegado de {columns[0]} confirmado en la base, pero no se pudo actualizar la grilla. "
+                            + "Los datos permanecen guardados; vuelve a cargar la vista.");
+                }
+                else
+                {
+                    Log($"Pegado rechazado ({result.Status}): {result.Message}");
+                }
             }
             catch (Exception ex)
             {
@@ -821,26 +1170,26 @@ namespace Sopro.DesktopPoc
             return true;
         }
 
-        private static string? GetVisibleCellValue(PocBudgetRow row, string? header)
-            => header switch
+        private string InternalName(DataGridColumn column)
+            => _columnInternalNames.TryGetValue(column, out var name)
+                ? name
+                : column.SortMemberPath ?? string.Empty;
+
+        private static string BindingPathForColumn(string internalName)
+            => internalName switch
             {
-                "Clave" => row.Clave,
-                HeaderDescripcion => row.Descripcion,
-                HeaderUnidad => row.Unidad,
-                "Tipo" => row.Tipo,
-                HeaderCantidad => row.Cantidad,
-                "P.U." => row.PrecioUnitario,
-                "Importe" => row.Importe,
-                _ => null
+                "Tipo" => nameof(PocBudgetRow.Tipo),
+                "Clave" => nameof(PocBudgetRow.Clave),
+                "Descripcion" => nameof(PocBudgetRow.Descripcion),
+                "Unidad" => nameof(PocBudgetRow.Unidad),
+                "Cantidad" => nameof(PocBudgetRow.Cantidad),
+                "PrecioUnitario" => nameof(PocBudgetRow.PrecioUnitario),
+                "Importe" => nameof(PocBudgetRow.Importe),
+                _ => $"[{internalName}]"
             };
 
-        private static string? InternalColumnName(string header) => header switch
-        {
-            HeaderDescripcion => "Descripcion",
-            HeaderUnidad => "Unidad",
-            HeaderCantidad => "Cantidad",
-            _ => null
-        };
+        private static bool IsEditableInternalName(string name)
+            => name is "Descripcion" or "Unidad" or "Cantidad";
 
         private async Task<string?> LeerPortapapelesAsync()
         {

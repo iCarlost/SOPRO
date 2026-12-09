@@ -52,6 +52,19 @@ internal sealed class CellSelectionModel
 
     internal bool IsSelected(CellAddress cell) => _selected.Contains(cell);
 
+    internal bool IsRectangular(IReadOnlyList<string> rowOrder, IReadOnlyList<string> columnOrder)
+    {
+        if (_selected.Count == 0)
+            return true;
+        var selectedRowIndexes = _selected.Select(cell => rowOrder.IndexOf(cell.RowId)).ToArray();
+        var selectedColumnIndexes = _selected.Select(cell => columnOrder.IndexOf(cell.ColumnId)).ToArray();
+        if (selectedRowIndexes.Any(index => index < 0) || selectedColumnIndexes.Any(index => index < 0))
+            return false;
+        var height = selectedRowIndexes.Max() - selectedRowIndexes.Min() + 1;
+        var width = selectedColumnIndexes.Max() - selectedColumnIndexes.Min() + 1;
+        return _selected.Count == height * width;
+    }
+
     internal void Reconcile(IReadOnlyCollection<string> rowIds, IReadOnlyCollection<string> columnIds)
     {
         var rows = rowIds.ToHashSet(StringComparer.Ordinal);

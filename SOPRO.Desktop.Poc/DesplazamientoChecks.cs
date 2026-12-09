@@ -128,7 +128,7 @@ namespace Sopro.DesktopPoc
                 .IndexOf(filaObjetivo);
 
             var columnaCantidad = window.GridPresupuesto.Columns
-                .First(c => string.Equals(c.Header as string, "Cantidad", StringComparison.Ordinal));
+                .First(c => string.Equals(c.Header?.ToString(), "Cantidad", StringComparison.Ordinal));
 
             window.GridPresupuesto.SelectedIndex = indiceObjetivo;
             window.GridPresupuesto.CurrentColumn = columnaCantidad;
@@ -353,7 +353,7 @@ namespace Sopro.DesktopPoc
             var fila = window.GridPresupuesto.SelectedItem as PocBudgetRow;
             return (
                 window.GridPresupuesto.SelectedIndex,
-                window.GridPresupuesto.CurrentColumn?.Header as string ?? string.Empty,
+                window.GridPresupuesto.CurrentColumn?.Header?.ToString() ?? string.Empty,
                 fila?.Clave ?? string.Empty,
                 fila?.ConceptId ?? -1,
                 fila?.Descripcion ?? string.Empty);
