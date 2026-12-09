@@ -128,6 +128,15 @@ importes se obtienen de la APU y el servicio recalcula los agrupadores. No hay r
 automático; tras resultado no confirmado se recarga y se debe inspeccionar antes de
 volver a actuar.
 
+Una clave sin coincidencia en el catálogo se guarda sola mediante un `BudgetPasteCommand`
+de una fila (`KeyTarget.None`): conserva matriz, descripción, unidad, cantidad y costos,
+también si el concepto no tenía matriz. No se crea una matriz. Si la clave resuelve a
+otra APU, se pide confirmación antes de cambiar la asignación; una clave ya asociada a la
+misma APU pide confirmación para cambiar solo el texto de clave. Reemplazar por un
+concepto duplicado conserva su confirmación explícita y copia sus datos solo si su
+matriz coincide con la única APU de la clave. No se guarda un lote de presupuesto
+completo.
+
 El botón **Elegir matriz APU…** ofrece un selector de solo lectura para el concepto
 seleccionado, con filtro por clave/descripción. Solo lista claves sin colisiones en el
 catálogo ni asignaciones duplicadas/conflictivas en el presupuesto. La selección vuelve

@@ -55,7 +55,7 @@
             <Button Name="BtnElegirApu" Content="Elegir matriz APU…" Padding="10,5" />
             <Button Name="BtnConsultarApu" Content="Consultar APU…" Padding="10,5" />
             <TextBlock Classes="poc-caption" VerticalAlignment="Bottom"
-                          Text="Descripción, Unidad y Cantidad son editables. Clic selecciona; Shift amplía; Ctrl alterna celdas. Ctrl+C copia la selección como TSV. Ctrl+V admite bloques contiguos Descripción–Unidad o Cantidad; se rechazan bloques que crucen columnas no editables. Doble clic, F2 o teclear editan." />
+                          Text="Clave cambia solo con confirmación si resuelve una APU; una clave libre conserva los datos actuales. Descripción, Unidad y Cantidad son editables. Clic selecciona; Shift amplía; Ctrl alterna celdas. Ctrl+C copia la selección como TSV. Ctrl+V admite bloques contiguos Descripción–Unidad o Cantidad. Doble clic, F2 o teclear editan." />
           </StackPanel>
           <DataGrid Grid.Row="1" Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
                     AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"

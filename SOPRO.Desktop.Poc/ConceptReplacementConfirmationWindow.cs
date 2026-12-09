@@ -9,13 +9,13 @@ internal sealed class ConceptReplacementConfirmationWindow : Window
 {
     public ConceptReplacementConfirmationWindow(PocConceptReplacementPreview preview)
     {
-        Title = "Confirmar reemplazo de concepto";
+        Title = "Confirmar cambio de clave";
         Width = 520;
         SizeToContent = SizeToContent.Height;
         MinWidth = 420;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
-        var replace = new Button { Content = "Reemplazar concepto", Classes = { "poc-primary" } };
+        var replace = new Button { Content = preview.Action, Classes = { "poc-primary" } };
         var cancel = new Button { Content = "Cancelar" };
         replace.Click += (_, _) => Close(true);
         cancel.Click += (_, _) => Close(false);
@@ -34,7 +34,7 @@ internal sealed class ConceptReplacementConfirmationWindow : Window
             {
                 new TextBlock
                 {
-                    Text = $"La clave «{preview.Key}» ya pertenece a otro concepto.",
+                    Text = $"Confirma el cambio para la clave «{preview.Key}».",
                     FontWeight = FontWeight.Bold,
                     TextWrapping = TextWrapping.Wrap
                 },
@@ -45,8 +45,7 @@ internal sealed class ConceptReplacementConfirmationWindow : Window
                 },
                 new TextBlock
                 {
-                    Text = "Reemplazar copiará al destino los datos, la matriz APU y la cantidad del origen. "
-                        + "Cancelar no escribe nada. Esta acción no se puede deshacer desde la PoC.",
+                    Text = preview.Effect + " Cancelar no escribe nada.",
                     TextWrapping = TextWrapping.Wrap
                 },
                 buttons

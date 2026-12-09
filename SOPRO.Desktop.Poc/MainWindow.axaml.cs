@@ -380,7 +380,7 @@ namespace Sopro.DesktopPoc
             var picker = new ApuPickerWindow(options);
             var selected = await picker.ShowDialog<PocApuOption?>(this);
             if (selected is not null)
-                AplicarAsignacionClave(destination, selected.Clave);
+                AplicarAsignacionClave(destination, selected.Clave, explicitApuSelection: true);
         }
 
         private async void OnConsultarApu(object? sender, RoutedEventArgs e)
@@ -922,24 +922,27 @@ namespace Sopro.DesktopPoc
             }
         }
 
-        private async void AplicarAsignacionClave(PocBudgetRow fila, string clavePropuesta)
+        private async void AplicarAsignacionClave(
+            PocBudgetRow fila, string clavePropuesta, bool explicitApuSelection = false)
         {
             _altaConceptoEnCurso = true;
             EstablecerEstado(preparando: true);
-            var cantidadFueInicializada = fila.Concepto.Cantidad <= 0m;
             try
             {
-                var result = await Task.Run(() => _controller.AssignApuByKey(fila, clavePropuesta));
-                if (result.Status == "ConfirmationRequired")
+                var result = await Task.Run(
+                    () => _controller.ChangeConceptKey(fila, clavePropuesta, explicitApuSelection));
+                if (result.Status is "DuplicateConfirmationRequired"
+                    or "ApuConfirmationRequired"
+                    or "SameMatrixConfirmationRequired")
                 {
-                    var preview = await Task.Run(
-                        () => _controller.PrepareDuplicateConceptReplacement(fila, clavePropuesta));
+                    var preview = await Task.Run(() => result.Status == "DuplicateConfirmationRequired"
+                        ? _controller.PrepareDuplicateConceptReplacement(fila, clavePropuesta)
+                        : _controller.PrepareApuKeyConfirmation(fila, clavePropuesta));
                     var accept = await new ConceptReplacementConfirmationWindow(preview)
                         .ShowDialog<bool>(this);
                     if (accept)
                     {
-                        result = await Task.Run(
-                            () => _controller.ConfirmDuplicateConceptReplacement(preview));
+                        result = await Task.Run(() => _controller.ConfirmKeyChange(preview));
                     }
                     else
                     {
@@ -952,9 +955,7 @@ namespace Sopro.DesktopPoc
                     Log("No se pudo reconciliar la grilla después del cambio de clave; revisa la copia antes de continuar.");
                 else if (result.IsCommitted)
                 {
-                    Log($"Clave APU asignada: {clavePropuesta}. Datos y costos se cargaron desde la matriz; "
-                        + (cantidadFueInicializada ? "cantidad inicializada en 1." : "cantidad previa conservada.")
-                        + " Totales recalculados.");
+                    Log($"Clave guardada: {clavePropuesta}. Datos, matriz y totales recargados desde la copia.");
                 }
                 else
                 {
