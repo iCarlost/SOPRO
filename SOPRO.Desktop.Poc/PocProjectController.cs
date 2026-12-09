@@ -59,6 +59,26 @@ namespace Sopro.DesktopPoc
 
     public sealed record PocApuOption(int MatrixId, string Clave, string Descripcion, string Unidad);
 
+    public sealed class PocConceptReplacementPreview
+    {
+        internal PocConceptReplacementPreview(
+            BudgetMatrixAssignmentCommand command,
+            string sourceDescription,
+            string targetDescription,
+            string key)
+        {
+            Command = command;
+            SourceDescription = sourceDescription;
+            TargetDescription = targetDescription;
+            Key = key;
+        }
+
+        internal BudgetMatrixAssignmentCommand Command { get; }
+        public string SourceDescription { get; }
+        public string TargetDescription { get; }
+        public string Key { get; }
+    }
+
     public sealed record PocApuComponent(
         string Tipo, string Clave, string Descripcion, string Unidad,
         decimal Cantidad, decimal Importe);
@@ -562,8 +582,7 @@ namespace Sopro.DesktopPoc
                 return new PocEditResult(false, "Rejected",
                     "La clave no corresponde a una matriz APU disponible ni a una asignación permitida.");
             if (resolution.SourceRowIndex >= 0 || resolution.SourceConcept is not null)
-                return new PocEditResult(false, "Rejected",
-                    "La clave ya pertenece a otro concepto. El reemplazo requiere confirmación y no está disponible en esta PoC.");
+                return new PocEditResult(false, "ConfirmationRequired", resolution.ConfirmationMessage);
             if (resolution.Draft.MatrizId is not int matrixId)
                 return new PocEditResult(false, "Rejected", "La clave no resolvió una matriz APU.");
 
@@ -594,6 +613,81 @@ namespace Sopro.DesktopPoc
             {
                 var result = BudgetPersistenceService.ExecuteMatrixAssignmentCommand(
                     _dbContextFactory, Session.DatabasePath!, command);
+                return new PocEditResult(result.IsCommitted, result.Status.ToString(),
+                    result.Message ?? result.Diagnostic ?? string.Empty,
+                    result.IsCommitted ? result.Confirmed?.Concept.ConceptId : null);
+            }
+            catch (Exception ex)
+            {
+                return new PocEditResult(false, "OutcomeUnknown", ex.Message);
+            }
+        }
+
+        public PocConceptReplacementPreview PrepareDuplicateConceptReplacement(
+            PocBudgetRow destination,
+            string proposedKey)
+        {
+            ArgumentNullException.ThrowIfNull(destination);
+            if (Session is null)
+                throw new InvalidOperationException("No hay sesión abierta.");
+            if (destination.Tipo != "Concepto" || destination.Concepto.EsAgrupador)
+                throw new InvalidOperationException("El destino debe ser un concepto.");
+
+            var key = proposedKey?.Trim() ?? string.Empty;
+            if (key.Length == 0)
+                throw new InvalidOperationException("La clave no puede estar vacía.");
+
+            using var context = _dbContextFactory.CreateReadOnly(Session.DatabasePath!);
+            var project = context.Proyectos.FirstOrDefault(p => p.Id == Session.Project.Id)
+                ?? throw new InvalidOperationException("El proyecto ya no existe; recarga la sesión.");
+            var ordered = context.ConceptosPresupuesto.Where(c => c.ProyectoId == project.Id)
+                .OrderBy(c => c.Orden).ThenBy(c => c.Id).ToList();
+            var target = ordered.FirstOrDefault(c => c.Id == destination.ConceptId)
+                ?? throw new InvalidOperationException("El concepto destino ya no existe; recarga la grilla.");
+            var rows = ordered.Select((concept, index) => new BudgetConceptKeyRowSnapshot
+            {
+                RowIndex = index,
+                Key = concept.Clave,
+                Description = concept.Descripcion,
+                Concept = concept
+            }).ToList();
+            var targetIndex = rows.FindIndex(row => row.Concept?.Id == target.Id);
+            var resolution = BudgetConceptAssignmentService.ResolveByKey(
+                context, project, targetIndex, key, target, target.Cantidad.ToString(CultureInfo.CurrentCulture), rows);
+            var source = resolution.SourceConcept;
+            if (!resolution.HasAssignment || !resolution.RequiresConfirmation
+                || source is null || source.Id <= 0 || source.Id == target.Id)
+                throw new InvalidOperationException("La clave no resuelve un reemplazo duplicado confirmable.");
+            if (source.MatrizId is not int sourceMatrixId
+                || source.Cantidad <= 0m
+                || context.Matrices.FirstOrDefault(m => m.Id == sourceMatrixId
+                    && m.ProyectoId == project.Id)?.Tipo != SOPRO.Core.Entities.TipoMatriz.APU)
+                throw new InvalidOperationException(
+                    "El concepto origen no tiene una matriz APU válida y cantidad positiva; no se puede reemplazar de forma segura.");
+
+            var command = BudgetMatrixAssignmentCommand.ForExistingRow(
+                project.Id,
+                target.Id,
+                BudgetProjectCalculationBase.FromProyecto(project),
+                BudgetConceptAssignmentBase.FromConcepto(target),
+                BudgetAssignmentTarget.ForSourceConcept(BudgetPasteSourceConceptSnapshot.FromConcepto(source)),
+                key,
+                null,
+                null,
+                source.Cantidad);
+            return new PocConceptReplacementPreview(
+                command, source.Descripcion ?? string.Empty, target.Descripcion ?? string.Empty, key);
+        }
+
+        public PocEditResult ConfirmDuplicateConceptReplacement(PocConceptReplacementPreview preview)
+        {
+            ArgumentNullException.ThrowIfNull(preview);
+            if (Session is null)
+                throw new InvalidOperationException("No hay sesión abierta.");
+            try
+            {
+                var result = BudgetPersistenceService.ExecuteMatrixAssignmentCommand(
+                    _dbContextFactory, Session.DatabasePath!, preview.Command);
                 return new PocEditResult(result.IsCommitted, result.Status.ToString(),
                     result.Message ?? result.Diagnostic ?? string.Empty,
                     result.IsCommitted ? result.Confirmed?.Concept.ConceptId : null);

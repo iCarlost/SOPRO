@@ -68,9 +68,55 @@ public static class ConceptAddProbe
             if (apu is null || nonApuKey is null || before.Count == 0)
                 throw new InvalidOperationException("El fixture no ofrece APU, otra matriz y concepto para cubrir los casos.");
 
+            var duplicateSource = before.FirstOrDefault(r =>
+                r.Tipo == "Concepto" && r.Concepto.MatrizId.HasValue && r.Concepto.Cantidad > 0m)
+                ?? throw new InvalidOperationException("El fixture no ofrece un concepto APU duplicable.");
             AssertRejectedWithoutMutation(controller, newRow.ConceptId, Guid.NewGuid().ToString("N"));
             AssertRejectedWithoutMutation(controller, newRow.ConceptId, before[0].Clave);
             AssertRejectedWithoutMutation(controller, newRow.ConceptId, nonApuKey);
+            var preview = controller.PrepareDuplicateConceptReplacement(newRow, duplicateSource.Clave);
+            var beforeCancel = controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId);
+            var afterCancel = controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId);
+            AssertUnchanged(beforeCancel, afterCancel, "Preparar/cancelar reemplazo");
+
+            var staleSourcePreview = controller.PrepareDuplicateConceptReplacement(newRow, duplicateSource.Clave);
+            var sourceNow = controller.LoadRows().Single(r => r.ConceptId == duplicateSource.ConceptId);
+            var sourceEdit = controller.EditCampoTexto(sourceNow, BudgetTextEditField.Descripcion,
+                sourceNow.Descripcion + " [cambio fuente]");
+            if (!sourceEdit.IsCommitted)
+                throw new InvalidOperationException("No se pudo preparar la prueba de origen obsoleto.");
+            var targetBeforeStale = controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId);
+            var staleSourceResult = controller.ConfirmDuplicateConceptReplacement(staleSourcePreview);
+            var targetAfterStale = controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId);
+            if (staleSourceResult.IsCommitted || staleSourceResult.Status != "Conflict")
+                throw new InvalidOperationException("El reemplazo no rechazó el origen obsoleto.");
+            AssertUnchanged(targetBeforeStale, targetAfterStale, "Origen obsoleto");
+
+            var staleDestinationPreview = controller.PrepareDuplicateConceptReplacement(newRow, duplicateSource.Clave);
+            var destinationNow = controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId);
+            var destinationEdit = controller.EditCampoTexto(destinationNow, BudgetTextEditField.Descripcion,
+                "Cambio destino concurrente");
+            if (!destinationEdit.IsCommitted)
+                throw new InvalidOperationException("No se pudo preparar la prueba de destino obsoleto.");
+            var targetAfterConcurrentEdit = controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId);
+            var staleDestinationResult = controller.ConfirmDuplicateConceptReplacement(staleDestinationPreview);
+            var targetAfterStaleDestination = controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId);
+            if (staleDestinationResult.IsCommitted || staleDestinationResult.Status != "Conflict")
+                throw new InvalidOperationException("El reemplazo no rechazó el destino obsoleto.");
+            AssertUnchanged(targetAfterConcurrentEdit, targetAfterStaleDestination, "Destino obsoleto");
+
+            var finalPreview = controller.PrepareDuplicateConceptReplacement(
+                controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId), duplicateSource.Clave);
+            var replacement = controller.ConfirmDuplicateConceptReplacement(finalPreview);
+            if (!replacement.IsCommitted || replacement.ConfirmedConceptId != newRow.ConceptId)
+                throw new InvalidOperationException($"Reemplazo confirmado falló: {replacement.Status} {replacement.Message}");
+            var replaced = controller.LoadRows().Single(r => r.ConceptId == newRow.ConceptId);
+            var currentSource = controller.LoadRows().Single(r => r.ConceptId == duplicateSource.ConceptId);
+            if (replaced.Clave != currentSource.Clave || replaced.Descripcion != currentSource.Descripcion
+                || replaced.Unidad != currentSource.Unidad || replaced.Concepto.MatrizId != currentSource.Concepto.MatrizId
+                || replaced.Concepto.Cantidad != currentSource.Concepto.Cantidad)
+                throw new InvalidOperationException("El reemplazo no copió los datos confirmados del concepto origen.");
+
             var choices = controller.LoadAssignableApus(newRow);
             if (!choices.Any(option => option.Clave == apu.Value.Clave)
                 || choices.Any(option => string.Equals(option.Clave, nonApuKey, StringComparison.OrdinalIgnoreCase))
@@ -103,8 +149,8 @@ public static class ConceptAddProbe
             if (!string.Equals(hash, PocProjectController.HashFileSha256(original), StringComparison.Ordinal))
                 throw new InvalidOperationException("Cambió el hash del fixture original.");
 
-            Console.WriteLine($"OK: una fila nueva (Orden={maxOrder + 1}), rechazo de clave desconocida/duplicada/no-APU, "
-                + "asignación APU, cantidad, reapertura, totales y hash del fixture verificados. "
+            Console.WriteLine($"OK: una fila nueva (Orden={maxOrder + 1}), rechazos, confirmación y cancelación de reemplazo, "
+                + "revalidación de origen/destino obsoletos, asignación APU, cantidad, reapertura, totales y hash del fixture. "
                 + "Selección visual UI no ejercitada.");
             return 0;
         }
@@ -129,14 +175,20 @@ public static class ConceptAddProbe
         var before = controller.LoadRows().Single(r => r.ConceptId == conceptId);
         var rejected = controller.AssignApuByKey(before, key);
         var after = controller.LoadRows().Single(r => r.ConceptId == conceptId);
-        if (rejected.IsCommitted
-            || before.Concepto.Clave != after.Concepto.Clave
+        if (rejected.IsCommitted)
+            throw new InvalidOperationException($"La clave rechazada \"{key}\" alteró el concepto.");
+        AssertUnchanged(before, after, $"Clave rechazada: {key}");
+    }
+
+    private static void AssertUnchanged(PocBudgetRow before, PocBudgetRow after, string scenario)
+    {
+        if (before.Concepto.Clave != after.Concepto.Clave
             || before.Concepto.Descripcion != after.Concepto.Descripcion
             || before.Concepto.Unidad != after.Concepto.Unidad
             || before.Concepto.Cantidad != after.Concepto.Cantidad
             || before.Concepto.MatrizId != after.Concepto.MatrizId
             || before.Concepto.ImporteTotal != after.Concepto.ImporteTotal)
-            throw new InvalidOperationException($"La clave rechazada \"{key}\" alteró el concepto.");
+            throw new InvalidOperationException($"{scenario} alteró el concepto.");
     }
 
     private static void VerifyAggregatorTotals(IReadOnlyList<BudgetGridRowDisplay> displays)

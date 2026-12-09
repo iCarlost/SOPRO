@@ -134,6 +134,13 @@ catálogo ni asignaciones duplicadas/conflictivas en el presupuesto. La selecci�
 a pasar por `AssignApuByKey`; el listado no es una ruta de escritura ni una garantía
 contra cambios concurrentes, que el comando vuelve a validar.
 
+Si se teclea una clave ya asignada a otro concepto, la PoC muestra una confirmación
+explícita con el origen y el destino. Aceptar usa el mismo comando atómico de asignación
+con instantáneas esperadas de ambos conceptos y del proyecto; cancelar no escribe.
+Solo se ofrece reemplazo si el origen tiene una APU válida y cantidad positiva. Claves
+desconocidas, matrices no APU y orígenes no compatibles se rechazan; no se guarda una
+clave desconocida como edición simple.
+
 La sonda lógica prueba identidades, rectángulos, alternancia, TSV y reconciliación. La sonda
 `--probar-interaccion` también envía eventos de puntero al pipeline headless de Avalonia contra
 celdas realizadas de la ventana de la PoC y comprueba clase visual marcada para clic, rango Shift

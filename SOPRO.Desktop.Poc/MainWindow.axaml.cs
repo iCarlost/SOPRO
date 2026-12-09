@@ -930,6 +930,24 @@ namespace Sopro.DesktopPoc
             try
             {
                 var result = await Task.Run(() => _controller.AssignApuByKey(fila, clavePropuesta));
+                if (result.Status == "ConfirmationRequired")
+                {
+                    var preview = await Task.Run(
+                        () => _controller.PrepareDuplicateConceptReplacement(fila, clavePropuesta));
+                    var accept = await new ConceptReplacementConfirmationWindow(preview)
+                        .ShowDialog<bool>(this);
+                    if (accept)
+                    {
+                        result = await Task.Run(
+                            () => _controller.ConfirmDuplicateConceptReplacement(preview));
+                    }
+                    else
+                    {
+                        RefrescarFilasPreservandoEstado();
+                        Log("Reemplazo cancelado; no se modificó el presupuesto.");
+                        return;
+                    }
+                }
                 if (!RefrescarFilasPreservandoEstado())
                     Log("No se pudo reconciliar la grilla después del cambio de clave; revisa la copia antes de continuar.");
                 else if (result.IsCommitted)
