@@ -13,6 +13,7 @@ namespace Sopro.DesktopPoc;
 /// </summary>
 internal sealed class CellSelectionBehavior
 {
+    internal const string RowSelectorColumnIdentity = "__poc_row_selector";
     private readonly DataGrid _grid;
     private readonly CellSelectionModel _model = new();
     private readonly Func<object, string> _rowId;
@@ -47,7 +48,7 @@ internal sealed class CellSelectionBehavior
     {
         var rows = GridRows().Select(_rowId).ToArray();
         var columns = _grid.Columns
-            .Where(column => column.IsVisible)
+            .Where(IsCellColumn)
             .OrderBy(column => column.DisplayIndex)
             .Select(_columnId)
             .ToArray();
@@ -57,6 +58,10 @@ internal sealed class CellSelectionBehavior
             return row is null ? null : _value(row, columnId);
         });
     }
+
+    internal bool IsRowSelectorCell(DataGridCell cell)
+        => TryGetColumnHeader(cell, out var header)
+            && string.Equals(header, RowSelectorColumnIdentity, StringComparison.Ordinal);
 
     internal bool IsSelectionRectangular()
         => _model.IsRectangular(CurrentRows(), CurrentColumns());
@@ -223,6 +228,8 @@ internal sealed class CellSelectionBehavior
             || _grid.SelectedItem is not { } row
             || _grid.CurrentColumn is not { } column)
             return;
+        if (string.Equals(column.SortMemberPath, RowSelectorColumnIdentity, StringComparison.Ordinal))
+            return;
         _model.Select(new(_rowId(row), _columnId(column)));
         RefreshRealizedCells();
     }
@@ -241,6 +248,11 @@ internal sealed class CellSelectionBehavior
     {
         if (cell?.DataContext is { } row && TryGetColumnHeader(cell, out var header))
         {
+            if (string.Equals(header, RowSelectorColumnIdentity, StringComparison.Ordinal))
+            {
+                address = default;
+                return false;
+            }
             address = new(_rowId(row), header);
             return true;
         }
@@ -252,10 +264,14 @@ internal sealed class CellSelectionBehavior
     private IEnumerable<object> GridRows() => _grid.ItemsSource?.Cast<object>() ?? [];
     private string[] CurrentRows() => GridRows().Select(_rowId).ToArray();
     private string[] CurrentColumns() => _grid.Columns
-        .Where(column => column.IsVisible)
+        .Where(IsCellColumn)
         .OrderBy(column => column.DisplayIndex)
         .Select(_columnId)
         .ToArray();
+
+    private static bool IsCellColumn(DataGridColumn column)
+        => column.IsVisible
+            && !string.Equals(column.SortMemberPath, RowSelectorColumnIdentity, StringComparison.Ordinal);
 
     private bool TryGetColumnHeader(DataGridCell cell, out string columnId)
     {

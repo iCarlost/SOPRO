@@ -78,6 +78,16 @@ internal static class Program
             return ConceptAddProbe.Run(args);
         }
 
+        if (args.Any(a => a.Equals("--probar-reordenamiento-filas", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RowReorderProbe.Run(args);
+        }
+
+        if (args.Any(a => a.Equals("--probar-reordenamiento-ui", StringComparison.OrdinalIgnoreCase)))
+        {
+            return RowReorderUiProbe.Run(args);
+        }
+
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 

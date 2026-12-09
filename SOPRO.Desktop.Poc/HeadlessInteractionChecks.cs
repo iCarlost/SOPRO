@@ -103,6 +103,36 @@ namespace Sopro.DesktopPoc
                 return $"Sesión abierta, {FilasVisibles(window)} filas visibles y grilla habilitada";
             });
 
+            Step(ref passed, "2b. Selección independiente de filas/celdas por entrada headless", () =>
+            {
+                var rows = window.GridPresupuesto.ItemsSource!.Cast<PocBudgetRow>().ToArray();
+                if (rows.Length < 2)
+                    return "FALLO: no hay filas para comprobar selección.";
+
+                var firstPoint = PointForCell(window, rows[0], "Fila");
+                window.MouseDown(firstPoint, MouseButton.Left, RawInputModifiers.None);
+                window.MouseUp(firstPoint, MouseButton.Left, RawInputModifiers.None);
+                var secondPoint = PointForCell(window, rows[1], "Fila");
+                window.MouseDown(secondPoint, MouseButton.Left, RawInputModifiers.Shift);
+                window.MouseUp(secondPoint, MouseButton.Left, RawInputModifiers.Shift);
+                Dispatcher.UIThread.RunJobs();
+                var selectedRows = window.FilasSeleccionadas.ToHashSet();
+                if (!selectedRows.SetEquals([rows[0].ConceptId, rows[1].ConceptId]))
+                    return $"FALLO: Shift en la columna Fila seleccionó {selectedRows.Count} filas.";
+
+                var rowSelectionBeforeCellClick = selectedRows.ToHashSet();
+                var cellPoint = PointForCell(window, rows[0], "Descripción");
+                window.MouseDown(cellPoint, MouseButton.Left, RawInputModifiers.None);
+                window.MouseUp(cellPoint, MouseButton.Left, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                var rowSelectionPreserved = window.FilasSeleccionadas.ToHashSet().SetEquals(rowSelectionBeforeCellClick);
+                var cellCopy = window.CopiarSeleccionDeCeldasParaPrueba();
+                var cellSelectionPreserved = cellCopy == rows[0].Descripcion;
+                return rowSelectionPreserved && cellSelectionPreserved
+                    ? "Clic/Shift en columna Fila seleccionó filas completas; clic en celda conservó filas y TSV de celdas excluyó la columna de selección."
+                    : $"FALLO: filas preservadas={rowSelectionPreserved}, TSV de celda independiente={cellSelectionPreserved}, TSV='{cellCopy}'.";
+            });
+
             Step(ref passed, "2a. Navegación de teclado headless del DataGrid", () =>
             {
                 var grid = window.GridPresupuesto;
@@ -111,7 +141,7 @@ namespace Sopro.DesktopPoc
                 try
                 {
                     grid.SelectedIndex = 0;
-                    var visibleColumns = grid.Columns.Where(column => column.IsVisible)
+                    var visibleColumns = grid.Columns.Where(IsBudgetColumn)
                         .OrderBy(column => column.DisplayIndex).ToArray();
                     grid.CurrentColumn = visibleColumns[0];
                     var nextVisibleColumn = visibleColumns.Skip(1).FirstOrDefault();
@@ -221,6 +251,7 @@ namespace Sopro.DesktopPoc
                     .ToArray();
                 string[] actual = window.ColumnasVisibles.ToArray();
                 var actualAll = window.GridPresupuesto.Columns
+                    .Where(column => !IsRowSelectorColumn(column))
                     .OrderBy(column => column.DisplayIndex)
                     .Select(column => column.SortMemberPath ?? string.Empty)
                     .ToArray();
@@ -254,7 +285,8 @@ namespace Sopro.DesktopPoc
                 Dispatcher.UIThread.RunJobs();
                 var grid = window.GridPresupuesto;
                 var rows = grid.ItemsSource!.Cast<PocBudgetRow>().ToArray();
-                var originalOrder = grid.Columns.OrderBy(column => column.DisplayIndex)
+                var originalOrder = grid.Columns.Where(column => !IsRowSelectorColumn(column))
+                    .OrderBy(column => column.DisplayIndex)
                     .Select(column => column.Header?.ToString() ?? string.Empty).ToArray();
                 void SetOrder(params string[] headers)
                 {
@@ -439,7 +471,7 @@ namespace Sopro.DesktopPoc
                 var column = window.GridPresupuesto.Columns.Single(item =>
                     item.SortMemberPath == "column-id:" + custom.Id.ToString(CultureInfo.InvariantCulture));
                 var lastVisibleIndex = window.GridPresupuesto.Columns
-                    .Where(item => item.IsVisible).Max(item => item.DisplayIndex);
+                    .Where(item => item.IsVisible && !IsRowSelectorColumn(item)).Max(item => item.DisplayIndex);
                 column.DisplayIndex = lastVisibleIndex;
                 Dispatcher.UIThread.RunJobs();
                 var conflictLogged = EsperarHasta(
@@ -493,7 +525,7 @@ namespace Sopro.DesktopPoc
                 var hiddenSlots = before.Select((column, index) => (column, index))
                     .Where(item => !item.column.Visible).Select(item => item.index).ToArray();
                 var visibleColumns = window.GridPresupuesto.Columns
-                    .Where(item => item.IsVisible).OrderBy(item => item.DisplayIndex).ToArray();
+                    .Where(item => IsBudgetColumn(item)).OrderBy(item => item.DisplayIndex).ToArray();
                 if (visibleColumns.Length < 2)
                     return "FALLO: faltan columnas visibles para reordenar";
                 var requestedVisible = visibleColumns.Select(column => column.SortMemberPath ?? string.Empty).ToArray();
@@ -547,7 +579,7 @@ namespace Sopro.DesktopPoc
             });
 
             var visibleOrderBeforePasteRegression = window.GridPresupuesto.Columns
-                .Where(column => column.IsVisible).OrderBy(column => column.DisplayIndex)
+                .Where(IsBudgetColumn).OrderBy(column => column.DisplayIndex)
                 .Select(column => column.SortMemberPath ?? string.Empty).ToArray();
             Step(ref passed, "2h. Regresión pegado Unidad→Descripción→Cantidad (claves 1–2 a 4–5)", () =>
             {
@@ -661,7 +693,7 @@ namespace Sopro.DesktopPoc
                     ? "El TSV 2×3 se leyó, confirmó seis celdas en SQLite, repintó TextBlocks y sobrevivió a reabrir"
                     : "FALLO: los datos no sobrevivieron a cerrar/reabrir";
             });
-            var columnsAfterPasteRegression = window.GridPresupuesto.Columns.ToArray()
+            var columnsAfterPasteRegression = window.GridPresupuesto.Columns.Where(column => !IsRowSelectorColumn(column)).ToArray()
                 .Where(column => column.IsVisible).ToDictionary(column => column.SortMemberPath ?? string.Empty);
             for (var i = 0; i < visibleOrderBeforePasteRegression.Length; i++)
                 columnsAfterPasteRegression[visibleOrderBeforePasteRegression[i]].DisplayIndex = i;
@@ -747,7 +779,7 @@ namespace Sopro.DesktopPoc
                 var customColumn = window.GridPresupuesto.Columns.Single(column =>
                     column.SortMemberPath == customIdentity);
                 customColumn.DisplayIndex = window.GridPresupuesto.Columns
-                    .Where(column => column.IsVisible).Min(column => column.DisplayIndex);
+                    .Where(IsBudgetColumn).Min(column => column.DisplayIndex);
                 Dispatcher.UIThread.RunJobs();
                 if (!EsperarHasta(() => !window.OrdenColumnasOcupado, 10_000))
                     return "FALLO: el reordenamiento con encabezado duplicado no terminó";
@@ -1041,6 +1073,59 @@ namespace Sopro.DesktopPoc
                         : "; API headless no creó editor inline para comprobar su ruta nativa");
             });
 
+            Step(ref passed, "4a. Mover selección desde botones y reconciliar en la misma sesión", () =>
+            {
+                var rows = window.GridPresupuesto.ItemsSource!.Cast<PocBudgetRow>()
+                    .OrderBy(row => row.Concepto.Orden).ToArray();
+                var hierarchy = rows.Select((row, index) => new BudgetHierarchyRow
+                {
+                    RowIndex = index,
+                    Tipo = row.Concepto.EsAgrupador ? row.Tipo : "Concepto",
+                    HasContent = row.ConceptId > 0,
+                    IsConcept = !row.Concepto.EsAgrupador
+                }).ToArray();
+                var origin = Enumerable.Range(0, rows.Length - 1).FirstOrDefault(index =>
+                    !rows[index].Concepto.EsAgrupador
+                    && !rows[index + 1].Concepto.EsAgrupador
+                    && BudgetHierarchyService.FindParentIndex(hierarchy, index)
+                        == BudgetHierarchyService.FindParentIndex(hierarchy, index + 1), -1);
+                if (origin < 0)
+                    return "FALLO: fixture sin dos conceptos hermanos para la acción de movimiento.";
+
+                var plan = RowReorderPlanBuilder.Build(rows, [origin], origin, origin + 1,
+                    controller.Session!.Project.Id);
+                if (plan.Command is null)
+                    return "FALLO: no se generó el comando completo para Mover abajo.";
+
+                window.SeleccionarFilaCompleta(rows[origin].ConceptId, extender: false, alternar: false);
+                if (!window.BtnMoverFilaAbajo.IsEnabled)
+                    return "FALLO: Mover abajo quedó deshabilitado con una fila completa seleccionada.";
+                window.BtnMoverFilaAbajo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!EsperarHasta(() => !window.ReordenamientoFilasOcupado, 15_000))
+                    return "FALLO: la escritura del movimiento no terminó.";
+
+                var after = controller.LoadRows().OrderBy(row => row.Concepto.Orden)
+                    .Select(row => row.ConceptId).ToArray();
+                if (!after.SequenceEqual(plan.ResultingConceptIds))
+                    return "FALLO: el botón no persistió el orden completo del plan.";
+
+                var movedRows = controller.LoadRows().OrderBy(row => row.Concepto.Orden).ToArray();
+                var movedIndex = Array.IndexOf(after, rows[origin].ConceptId);
+                var upPlan = RowReorderPlanBuilder.Build(movedRows, [movedIndex], movedIndex,
+                    movedIndex - 1, controller.Session!.Project.Id);
+                if (upPlan.Command is null)
+                    return "FALLO: no se generó el comando completo para Mover arriba.";
+                window.SeleccionarFilaCompleta(rows[origin].ConceptId, extender: false, alternar: false);
+                window.BtnMoverFilaArriba.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!EsperarHasta(() => !window.ReordenamientoFilasOcupado, 15_000))
+                    return "FALLO: la escritura de Mover arriba no terminó.";
+                var restored = controller.LoadRows().OrderBy(row => row.Concepto.Orden)
+                    .Select(row => row.ConceptId).ToArray();
+                return restored.SequenceEqual(upPlan.ResultingConceptIds)
+                    ? "Mover arriba/abajo usó planes canónicos; los dos órdenes recargados coinciden con sus comandos."
+                    : "FALLO: Mover arriba no restauró el orden esperado.";
+            });
+
             Step(ref passed, "5. Cerrar sesión por la UI y limpiar la copia", () =>
             {
                 window.BtnCerrar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -1127,6 +1212,12 @@ namespace Sopro.DesktopPoc
         private static DataGridColumn Column(MainWindow window, string header)
             => window.GridPresupuesto.Columns.Single(column =>
                 string.Equals(column.Header?.ToString(), header, StringComparison.Ordinal));
+
+        private static bool IsRowSelectorColumn(DataGridColumn column)
+            => column.SortMemberPath == CellSelectionBehavior.RowSelectorColumnIdentity;
+
+        private static bool IsBudgetColumn(DataGridColumn column)
+            => column.IsVisible && !IsRowSelectorColumn(column);
 
         private static Avalonia.Point PointForCell(MainWindow window, PocBudgetRow row, string header)
         {

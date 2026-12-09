@@ -44,6 +44,24 @@ namespace Sopro.DesktopPoc
         private string _cantidad = string.Empty;
         private string _precioUnitario = string.Empty;
         private string _importe = string.Empty;
+        private bool _isRowSelected;
+
+        public bool IsRowSelected
+        {
+            get => _isRowSelected;
+            private set
+            {
+                if (_isRowSelected == value)
+                    return;
+                _isRowSelected = value;
+                PropertyChanged?.Invoke(this, new(nameof(IsRowSelected)));
+                PropertyChanged?.Invoke(this, new(nameof(RowSelectionMarker)));
+            }
+        }
+
+        public string RowSelectionMarker => IsRowSelected ? "●" : "○";
+
+        internal void SetRowSelected(bool selected) => IsRowSelected = selected;
 
         public string Tipo
         {

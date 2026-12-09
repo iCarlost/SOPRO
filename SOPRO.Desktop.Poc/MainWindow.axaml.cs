@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Reflection;
 using System.Threading.Tasks;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Templates;
 using Avalonia.Data;
@@ -20,6 +21,7 @@ namespace Sopro.DesktopPoc
         private readonly PocProjectController _controller = new();
         private readonly ObservableCollection<string> _log = [];
         private readonly ObservableCollection<PocBudgetRow> _rows = [];
+        private readonly RowSelectionModel _rowSelection = new();
         private readonly Func<Task<string?>> _readClipboard;
         private readonly Func<string, Task> _writeClipboard;
         private readonly CellSelectionBehavior _cellSelection;
@@ -32,6 +34,8 @@ namespace Sopro.DesktopPoc
         private bool _orderCommitScheduled;
         private bool _orderWriteInFlight;
         private bool _orderReconciliationRequired;
+        private bool _rowReorderInFlight;
+        private bool _rowOrderReconciliationRequired;
         private bool _closing;
         private int _sessionGeneration;
         private bool _editando;
@@ -67,6 +71,10 @@ namespace Sopro.DesktopPoc
                 InputElement.KeyDownEvent,
                 OnGridKeyDown,
                 RoutingStrategies.Tunnel);
+            GridPresupuesto.AddHandler(
+                InputElement.PointerPressedEvent,
+                OnRowSelectorPointerPressed,
+                RoutingStrategies.Tunnel);
 
             BtnElegirOrigen.Click += OnElegirOrigen;
             BtnPreparar.Click += OnPrepararCopia;
@@ -76,6 +84,8 @@ namespace Sopro.DesktopPoc
             BtnAgregarConcepto.Click += OnAgregarConcepto;
             BtnElegirApu.Click += OnElegirApu;
             BtnConsultarApu.Click += OnConsultarApu;
+            BtnMoverFilaArriba.Click += (_, _) => MoverFilasSeleccionadas(arriba: true);
+            BtnMoverFilaAbajo.Click += (_, _) => MoverFilasSeleccionadas(arriba: false);
 
             CargarColumnas(BudgetLoadService.BuildTemporaryBaseColumnDefinitions());
             MostrarFixturePorDefecto();
@@ -86,10 +96,10 @@ namespace Sopro.DesktopPoc
         protected override void OnClosing(WindowClosingEventArgs e)
         {
             if (DebeCancelarCierre(
-                    _altaConceptoEnCurso || _orderWriteInFlight || _orderCommitScheduled))
+                    _altaConceptoEnCurso || _orderWriteInFlight || _orderCommitScheduled || _rowReorderInFlight))
             {
                 e.Cancel = true;
-                Log("No se puede cerrar mientras hay una escritura del presupuesto o del orden de columnas en curso. Espera a que termine.");
+                Log("No se puede cerrar mientras hay una escritura del presupuesto o de sus columnas en curso. Espera a que termine.");
                 return;
             }
 
@@ -145,12 +155,16 @@ namespace Sopro.DesktopPoc
             BtnPreparar.IsEnabled = !preparando && !_controller.IsSessionOpen;
             BtnElegirOrigen.IsEnabled = !preparando && !_controller.IsSessionOpen;
             BtnCerrar.IsEnabled = !preparando && _controller.IsSessionOpen
-                && !_orderWriteInFlight && !_orderCommitScheduled;
+                && !_orderWriteInFlight && !_orderCommitScheduled && !_rowReorderInFlight;
             BtnReabrir.IsEnabled = !preparando && !_controller.IsSessionOpen && _controller.CopyPath is not null;
             BtnVerificarBloqueo.IsEnabled = !preparando && _controller.IsSessionOpen;
-            BtnAgregarConcepto.IsEnabled = !preparando && _controller.IsSessionOpen;
-            BtnElegirApu.IsEnabled = !preparando && _controller.IsSessionOpen;
-            BtnConsultarApu.IsEnabled = !preparando && _controller.IsSessionOpen;
+            BtnAgregarConcepto.IsEnabled = !preparando && _controller.IsSessionOpen && !_rowReorderInFlight;
+            BtnMoverFilaArriba.IsEnabled = !preparando && _controller.IsSessionOpen
+                && !_rowReorderInFlight && !_rowOrderReconciliationRequired
+                && _rowSelection.SelectedIds.Count > 0;
+            BtnMoverFilaAbajo.IsEnabled = BtnMoverFilaArriba.IsEnabled;
+            BtnElegirApu.IsEnabled = !preparando && _controller.IsSessionOpen && !_rowReorderInFlight;
+            BtnConsultarApu.IsEnabled = !preparando && _controller.IsSessionOpen && !_rowReorderInFlight;
             // Sin sesión abierta la grilla no admite edición: nada que guardar.
             GridPresupuesto.IsEnabled = !preparando && _controller.IsSessionOpen;
         }
@@ -240,9 +254,9 @@ namespace Sopro.DesktopPoc
 
         private void OnCerrarSesion(object? sender, RoutedEventArgs e)
         {
-            if (_orderWriteInFlight || _orderCommitScheduled)
+            if (_orderWriteInFlight || _orderCommitScheduled || _rowReorderInFlight)
             {
-                Log("Espera a que termine el guardado del orden de columnas antes de cerrar la sesión.");
+                Log("Espera a que termine la escritura del presupuesto antes de cerrar la sesión.");
                 return;
             }
             try
@@ -252,6 +266,7 @@ namespace Sopro.DesktopPoc
                 Log("Sesión cerrada: contexto y candado liberados.");
                 PanelInfo.IsVisible = false;
                 _rows.Clear();
+                _rowSelection.Reconcile(Array.Empty<int>());
                 _cellSelection.Reconcile();
             }
             catch (Exception ex)
@@ -435,6 +450,8 @@ namespace Sopro.DesktopPoc
                     _rows.Add(fila);
                 }
                 _cellSelection.Reconcile();
+                _rowSelection.Reconcile(_rows.Select(row => row.ConceptId).ToArray());
+                AplicarSeleccionVisualDeFilas();
                 return true;
             }
             catch (Exception ex)
@@ -500,6 +517,7 @@ namespace Sopro.DesktopPoc
                 _columnInternalNames.Clear();
                 _internalNameByIdentity.Clear();
                 _columnIds.Clear();
+                GridPresupuesto.Columns.Add(CreateRowSelectorColumn());
                 foreach (var definition in _columnDefinitions.Where(column => !column.IsFillColumn))
                 {
                     var internalName = definition.SourceColumn?.NombreInterno ?? definition.NombreInterno;
@@ -569,7 +587,183 @@ namespace Sopro.DesktopPoc
                 _restoringColumns = false;
             }
             _cellSelection.Reconcile();
+            _rowSelection.Reconcile(_rows.Select(row => row.ConceptId).ToArray());
+            AplicarSeleccionVisualDeFilas();
             GridPresupuesto.CanUserReorderColumns = !_orderReconciliationRequired;
+        }
+
+        private static DataGridTemplateColumn CreateRowSelectorColumn()
+            => new()
+            {
+                Header = new PocGridHeader("Fila", CellSelectionBehavior.RowSelectorColumnIdentity),
+                Width = new DataGridLength(58),
+                IsReadOnly = true,
+                CanUserReorder = false,
+                CanUserResize = false,
+                SortMemberPath = CellSelectionBehavior.RowSelectorColumnIdentity,
+                CellTemplate = new FuncDataTemplate<PocBudgetRow>((row, _) =>
+                {
+                    var marker = new TextBlock
+                    {
+                        HorizontalAlignment = Avalonia.Layout.HorizontalAlignment.Center,
+                        VerticalAlignment = Avalonia.Layout.VerticalAlignment.Center
+                    };
+                    marker.Bind(TextBlock.TextProperty, new Binding(nameof(PocBudgetRow.RowSelectionMarker)));
+                    ToolTip.SetTip(marker, "Fila completa: clic selecciona; Ctrl alterna; Shift amplía el rango.");
+                    return marker;
+                }, supportsRecycling: true)
+            };
+
+        private void OnRowSelectorPointerPressed(object? sender, PointerPressedEventArgs e)
+        {
+            if (!e.GetCurrentPoint(GridPresupuesto).Properties.IsLeftButtonPressed)
+                return;
+            var hit = GridPresupuesto.InputHitTest(e.GetPosition(GridPresupuesto)) as Control;
+            var cell = hit?.GetVisualAncestors().OfType<DataGridCell>().FirstOrDefault()
+                ?? hit as DataGridCell;
+            if (cell?.DataContext is not PocBudgetRow row
+                || !_cellSelection.IsRowSelectorCell(cell))
+                return;
+
+            SeleccionarFilaCompleta(row.ConceptId, e.KeyModifiers.HasFlag(KeyModifiers.Shift),
+                e.KeyModifiers.HasFlag(KeyModifiers.Control));
+            e.Handled = true;
+        }
+
+        internal void SeleccionarFilaCompleta(int conceptId, bool extender, bool alternar)
+        {
+            var ids = _rows.Select(row => row.ConceptId).ToArray();
+            _rowSelection.Select(conceptId, ids, extender, alternar);
+            AplicarSeleccionVisualDeFilas();
+            EstablecerEstado(preparando: false);
+        }
+
+        private void AplicarSeleccionVisualDeFilas()
+        {
+            var selected = _rowSelection.SelectedIds.ToHashSet();
+            foreach (var row in _rows)
+                row.SetRowSelected(selected.Contains(row.ConceptId));
+        }
+
+        private async void MoverFilasSeleccionadas(bool arriba)
+        {
+            if (_rowReorderInFlight || _rowOrderReconciliationRequired
+                || !_controller.IsSessionOpen || _rows.Count == 0)
+                return;
+
+            var indexes = _rowSelection.GetSelectedIndexes(_rows.Select(row => row.ConceptId).ToArray());
+            if (indexes.Count == 0)
+                return;
+            var anchorIndex = _rowSelection.AnchorId is int anchor
+                ? _rows.ToList().FindIndex(row => row.ConceptId == anchor)
+                : indexes[0];
+            var hierarchy = _rows.Select((row, index) => new BudgetHierarchyRow
+            {
+                RowIndex = index,
+                Tipo = row.Concepto.EsAgrupador ? row.Tipo : "Concepto",
+                HasContent = row.ConceptId > 0,
+                IsConcept = !row.Concepto.EsAgrupador
+            }).ToArray();
+            var block = BudgetGridInteractionService.BuildRowDragBlock(anchorIndex, indexes, hierarchy);
+            if (!block.IsValid)
+                return;
+            var contiguous = indexes.Count == 1
+                || indexes[^1] - indexes[0] + 1 == indexes.Count;
+            if (!contiguous || !indexes.Contains(anchorIndex))
+                Log("La selección de filas no es contigua o no contiene el origen: se moverá solo la fila origen, como en WinForms.");
+
+            var dropIndex = arriba
+                ? block.FirstRow - 1
+                : Math.Min(_rows.Count - 1, block.LastRow + 1);
+
+            RowReorderPlanBuilder.Plan plan;
+            try
+            {
+                var rows = _rows.ToArray();
+                var blockStartsWithAggregator = block.Rows.Count > 0
+                    && rows[block.FirstRow].Concepto.EsAgrupador;
+                if (blockStartsWithAggregator)
+                {
+                    var adjacentAggregatorMove = RowReorderPlanBuilder.BuildAdjacentMove(
+                        rows, indexes, anchorIndex, arriba, _controller.Session!.Project.Id);
+                    if (adjacentAggregatorMove?.Command is null)
+                        return;
+                    plan = adjacentAggregatorMove;
+                }
+                else
+                {
+                    if (dropIndex < 0)
+                        return;
+                    plan = RowReorderPlanBuilder.Build(
+                        rows, indexes, anchorIndex, dropIndex, _controller.Session!.Project.Id);
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"No se pudo preparar el movimiento: {ex.Message}");
+                return;
+            }
+
+            if (plan.Command is null)
+                return;
+
+            _rowReorderInFlight = true;
+            GridPresupuesto.IsEnabled = false;
+            EstablecerEstado(preparando: false);
+            var sessionGeneration = _sessionGeneration;
+            try
+            {
+                var result = await Task.Run(() => BudgetPersistenceService.ExecuteReorderCommand(
+                    new SOPRO.Data.Factories.ProjectDbContextFactory(),
+                    _controller.CopyPath!, plan.Command));
+                if (sessionGeneration != _sessionGeneration || !_controller.IsSessionOpen)
+                    return;
+
+                if (!result.IsCommitted)
+                    Log(result.Status == BudgetOperationStatus.Conflict
+                        ? "El movimiento no se guardó porque las filas cambiaron desde la carga. Se recargará el presupuesto; no se reintentó."
+                        : result.Status == BudgetOperationStatus.OutcomeUnknown
+                            ? "No se pudo confirmar el movimiento. Se consultará el presupuesto antes de otra operación; no se reintentó."
+                            : $"El movimiento no se guardó ({result.Status}): {result.Message}");
+
+                if (!RefrescarFilasPreservandoEstado())
+                {
+                    _rowOrderReconciliationRequired = true;
+                    Log("No se pudo reconciliar el orden de filas; los movimientos quedan deshabilitados.");
+                    return;
+                }
+
+                var actualIds = _rows.Select(row => row.ConceptId).ToArray();
+                if (result.IsCommitted && !actualIds.SequenceEqual(plan.ResultingConceptIds))
+                {
+                    _rowOrderReconciliationRequired = true;
+                    Log("El orden recargado no coincide con el confirmado. No se reintentó y los movimientos quedan deshabilitados.");
+                    return;
+                }
+
+                _rowOrderReconciliationRequired = false;
+                Log(result.IsCommitted
+                    ? "Filas reordenadas y confirmadas en una sola transacción."
+                    : "Movimiento no confirmado; se restauró la presentación desde la base.");
+            }
+            catch (Exception ex)
+            {
+                Log($"Resultado incierto al mover filas: {ex.Message}. Se recargará; no se reintentará.");
+                if (!RefrescarFilasPreservandoEstado())
+                {
+                    _rowOrderReconciliationRequired = true;
+                    Log("La reconciliación falló; los movimientos quedan deshabilitados.");
+                }
+            }
+            finally
+            {
+                _rowReorderInFlight = false;
+                if (!_closing)
+                {
+                    GridPresupuesto.IsEnabled = _controller.IsSessionOpen;
+                    EstablecerEstado(preparando: false);
+                }
+            }
         }
 
         private string ColumnIdentity(DataGridColumn column)
@@ -577,19 +771,63 @@ namespace Sopro.DesktopPoc
 
         internal IReadOnlyList<string> ColumnasVisibles
             => GridPresupuesto.Columns
-                .Where(column => column.IsVisible)
+                .Where(column => column.IsVisible
+                    && column.SortMemberPath != CellSelectionBehavior.RowSelectorColumnIdentity)
                 .OrderBy(column => column.DisplayIndex)
                 .Select(InternalName)
                 .ToArray();
 
         internal IReadOnlyList<string> IdentidadesVisibles
             => GridPresupuesto.Columns
-                .Where(column => column.IsVisible)
+                .Where(column => column.IsVisible
+                    && column.SortMemberPath != CellSelectionBehavior.RowSelectorColumnIdentity)
                 .OrderBy(column => column.DisplayIndex)
                 .Select(ColumnIdentity)
                 .ToArray();
 
         internal bool OrdenColumnasOcupado => _orderCommitScheduled || _orderWriteInFlight;
+        internal bool ReordenamientoFilasOcupado => _rowReorderInFlight;
+        internal IReadOnlyCollection<int> FilasSeleccionadas => _rowSelection.SelectedIds;
+        internal string CopiarSeleccionDeCeldasParaPrueba() => _cellSelection.CopyTsv();
+        internal string? LeerTextoCeldaRenderizada(int conceptId, string internalName)
+        {
+            var row = _rows.FirstOrDefault(item => item.ConceptId == conceptId);
+            var column = _columnInternalNames.FirstOrDefault(pair => pair.Value == internalName).Key;
+            if (row is null || column is null)
+                return null;
+
+            var identity = ColumnIdentity(column);
+            var header = GridPresupuesto.GetVisualDescendants().OfType<DataGridColumnHeader>()
+                .FirstOrDefault(item => item.Content is PocGridHeader stable && stable.ColumnIdentity == identity);
+            if (header is null)
+                return null;
+
+            var headerOrigin = OffsetToGrid(header);
+            var cells = GridPresupuesto.GetVisualDescendants().OfType<DataGridCell>()
+                .Where(cell => ReferenceEquals(cell.DataContext, row));
+            foreach (var cell in cells)
+            {
+                var cellOrigin = OffsetToGrid(cell);
+                var centerX = cellOrigin.X + cell.Bounds.Width / 2;
+                if (centerX < headerOrigin.X || centerX > headerOrigin.X + header.Bounds.Width)
+                    continue;
+                return cell.GetVisualDescendants().OfType<TextBlock>().FirstOrDefault()?.Text;
+            }
+
+            return null;
+        }
+
+        private Avalonia.Point OffsetToGrid(Visual visual)
+        {
+            var offset = new Avalonia.Point();
+            Visual? current = visual;
+            while (current is not null && current != GridPresupuesto)
+            {
+                offset += current.Bounds.Position;
+                current = current.GetVisualParent();
+            }
+            return current == GridPresupuesto ? offset : new Avalonia.Point(double.NaN, double.NaN);
+        }
 
         private void ProgramarGuardadoOrdenColumnas()
         {
@@ -823,7 +1061,8 @@ namespace Sopro.DesktopPoc
                 var indiceActual = _rows.IndexOf(objetivo);
                 if (indiceActual >= 0)
                 {
-                    _rows.Move(indiceActual, i);
+                    _rows.RemoveAt(indiceActual);
+                    _rows.Insert(i, objetivo);
                 }
                 else
                 {
@@ -832,6 +1071,8 @@ namespace Sopro.DesktopPoc
             }
 
             _cellSelection.Reconcile();
+            _rowSelection.Reconcile(_rows.Select(row => row.ConceptId).ToArray());
+            AplicarSeleccionVisualDeFilas();
             if (filaSeleccionada is not null)
             {
                 var indice = _rows.IndexOf(_rows.FirstOrDefault(r => r.ConceptId == filaSeleccionada.ConceptId));

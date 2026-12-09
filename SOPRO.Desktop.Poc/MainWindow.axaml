@@ -48,16 +48,22 @@
 
     <Grid Grid.Row="2" Margin="16,12,16,0" ColumnDefinitions="*,300" ColumnSpacing="12">
       <Border Classes="poc-panel" Padding="0">
-        <Grid RowDefinitions="Auto,*">
-          <StackPanel Orientation="Horizontal" Spacing="10" Margin="14,12,14,4">
+        <Grid RowDefinitions="Auto,Auto,*">
+          <StackPanel Grid.Row="0" Orientation="Horizontal" Spacing="10" Margin="14,12,14,4">
             <TextBlock Classes="poc-title" FontSize="15" Text="Presupuesto de la copia" />
             <Button Name="BtnAgregarConcepto" Content="Agregar concepto al final" Padding="10,5" />
             <Button Name="BtnElegirApu" Content="Elegir matriz APU…" Padding="10,5" />
             <Button Name="BtnConsultarApu" Content="Consultar APU…" Padding="10,5" />
-            <TextBlock Classes="poc-caption" VerticalAlignment="Bottom"
-                          Text="Clave cambia solo con confirmación si resuelve una APU; una clave libre conserva los datos actuales. Descripción, Unidad y Cantidad son editables. Clic selecciona; Shift amplía; Ctrl alterna celdas. Ctrl+C copia la selección como TSV. Ctrl+V admite bloques contiguos Descripción–Unidad o Cantidad. Doble clic, F2 o teclear editan." />
           </StackPanel>
-          <DataGrid Grid.Row="1" Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
+          <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="14,2,14,4">
+            <TextBlock Classes="poc-caption" VerticalAlignment="Center"
+                       Text="Columna Fila: selección de filas independiente de las celdas. Ctrl alterna; Shift amplía." />
+            <Button Name="BtnMoverFilaArriba" Content="Mover arriba" Padding="10,4" IsEnabled="False" />
+            <Button Name="BtnMoverFilaAbajo" Content="Mover abajo" Padding="10,4" IsEnabled="False" />
+            <TextBlock Classes="poc-caption" VerticalAlignment="Center"
+                       Text="Celdas: Shift/Ctrl seleccionan celdas; Ctrl+C copia TSV; Ctrl+V pega bloques compatibles." />
+          </StackPanel>
+          <DataGrid Grid.Row="2" Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
                     AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"
                      CanUserReorderColumns="True"
                     SelectionMode="Single" IsReadOnly="False" RowHeight="32">
