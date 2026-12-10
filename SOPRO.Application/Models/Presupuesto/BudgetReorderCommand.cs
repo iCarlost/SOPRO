@@ -24,6 +24,11 @@ namespace SOPRO.Application.Models.Presupuesto
             if (lista.Any(t => t is null))
                 throw new ArgumentException("El reordenamiento no admite filas nulas.", nameof(targets));
 
+            if (lista.Any(t => !t.HasExpectedParentSnapshot))
+                throw new ArgumentException(
+                    "Cada fila requiere una instantánea explícita de PadreId; construya el objetivo con FromConcepto o especifique ExpectedParentId.",
+                    nameof(targets));
+
             if (lista.Select(t => t.ConceptId).Distinct().Count() != lista.Length)
                 throw new ArgumentException("El reordenamiento no admite conceptos repetidos.", nameof(targets));
 
@@ -75,6 +80,30 @@ namespace SOPRO.Application.Models.Presupuesto
             ProposedOrder = proposedOrder;
             ExpectedLevel = expectedLevel;
             ExpectedIsAggregator = expectedIsAggregator;
+            ExpectedParentId = null;
+            HasExpectedParentSnapshot = false;
+        }
+
+        public BudgetReorderTarget(
+            int conceptId,
+            int expectedOrder,
+            int proposedOrder,
+            int expectedLevel,
+            bool expectedIsAggregator,
+            int? expectedParentId)
+        {
+            if (conceptId <= 0)
+                throw new ArgumentOutOfRangeException(nameof(conceptId));
+            if (proposedOrder < 0)
+                throw new ArgumentOutOfRangeException(nameof(proposedOrder));
+
+            ConceptId = conceptId;
+            ExpectedOrder = expectedOrder;
+            ProposedOrder = proposedOrder;
+            ExpectedLevel = expectedLevel;
+            ExpectedIsAggregator = expectedIsAggregator;
+            ExpectedParentId = expectedParentId;
+            HasExpectedParentSnapshot = true;
         }
 
         public int ConceptId { get; }
@@ -87,6 +116,10 @@ namespace SOPRO.Application.Models.Presupuesto
 
         public bool ExpectedIsAggregator { get; }
 
+        public int? ExpectedParentId { get; }
+
+        internal bool HasExpectedParentSnapshot { get; }
+
         public static BudgetReorderTarget FromConcepto(ConceptoPresupuesto concepto, int proposedOrder)
         {
             ArgumentNullException.ThrowIfNull(concepto);
@@ -96,7 +129,8 @@ namespace SOPRO.Application.Models.Presupuesto
                 concepto.Orden,
                 proposedOrder,
                 concepto.Nivel,
-                concepto.EsAgrupador);
+                concepto.EsAgrupador,
+                concepto.PadreId);
         }
     }
 }

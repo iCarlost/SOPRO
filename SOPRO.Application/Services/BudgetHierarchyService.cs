@@ -1,4 +1,5 @@
 using SOPRO.Application.Models.Presupuesto;
+using SOPRO.Core.Entities;
 
 namespace SOPRO.Application.Services
 {
@@ -18,6 +19,40 @@ namespace SOPRO.Application.Services
         }
 
         public static int GetIndentLevel(string? tipo) => GetLevelFromType(tipo);
+
+        public static string GetAggregatorTypeFromLevel(int nivel)
+        {
+            return nivel switch
+            {
+                0 => "Capitulo",
+                1 => "Subcapitulo",
+                2 => "Nivel 1",
+                3 => "Nivel 2",
+                4 => "Nivel 3",
+                _ => "Nivel 3"
+            };
+        }
+
+        public static IReadOnlyDictionary<int, int?> BuildStructuralParentMap(
+            IReadOnlyList<ConceptoPresupuesto> concepts)
+        {
+            ArgumentNullException.ThrowIfNull(concepts);
+            var rows = concepts.Select((concept, index) => new BudgetHierarchyRow
+            {
+                RowIndex = index,
+                Tipo = concept.EsAgrupador ? GetAggregatorTypeFromLevel(concept.Nivel) : "Concepto",
+                HasContent = true,
+                IsConcept = !concept.EsAgrupador
+            }).ToArray();
+
+            return concepts.Select((concept, index) =>
+            {
+                var parentIndex = FindParentIndex(rows, index);
+                return new KeyValuePair<int, int?>(
+                    concept.Id,
+                    parentIndex >= 0 ? concepts[parentIndex].Id : null);
+            }).ToDictionary(pair => pair.Key, pair => pair.Value);
+        }
 
         public static int FindParentIndex(IReadOnlyList<BudgetHierarchyRow> rows, int rowIndex)
         {

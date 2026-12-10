@@ -49,6 +49,7 @@ public static class RowReorderUiProbe
             ReproduceConceptOneRepeatedMoves(window, controller);
             CheckRowSelectorClickAndDragCancellation(window);
             DragConceptBetweenRows(window, controller);
+            DragConceptIntoAnotherAggregatorAndBack(window, controller);
             DragAggregatorAroundSiblingAndReopen(window, controller);
             CheckDragSelectionShapes(window, controller);
             DragBlockAfterLastVisibleBudgetRow(window, controller);
@@ -58,6 +59,7 @@ public static class RowReorderUiProbe
             CheckDiscontinuousAggregatorSelection(window, controller);
             CheckStaleConflictRefreshesWindow(window, controller);
             TypeChangeScenarioProbe.RunCase(workspace);
+            DragConceptIntoEmptyAggregatorAndBack(window, controller);
 
             if (PocProjectController.HashFileSha256(fixture) != fixtureHash)
                 throw new InvalidOperationException("El fixture original cambió.");
@@ -225,6 +227,269 @@ public static class RowReorderUiProbe
         window.UpdateLayout();
     }
 
+    private static void DragConceptIntoAnotherAggregatorAndBack(
+        MainWindow window, PocProjectController controller)
+    {
+        var rows = CurrentRows(window);
+        var originIndex = Array.FindIndex(rows,
+            row => row.Clave == "1" && !row.Concepto.EsAgrupador);
+        if (originIndex < 0)
+            throw new InvalidOperationException("No se encontró el concepto clave 1 para probar el cambio de agrupador.");
+        var origin = rows[originIndex];
+        var structuralParentsBefore = RowReorderPlanBuilder.GetParentIds(rows);
+        var oldParentId = structuralParentsBefore.GetValueOrDefault(origin.ConceptId)
+            ?? throw new InvalidOperationException("El concepto 1 no tiene agrupador estructural padre inicial.");
+        var oldParentIndex = Array.FindIndex(rows, row => row.ConceptId == oldParentId);
+        if (oldParentIndex < 0)
+            throw new InvalidOperationException("El agrupador padre original no está cargado.");
+
+        var realizedIds = window.GridPresupuesto.GetVisualDescendants().OfType<DataGridRow>()
+            .Where(row => row.DataContext is PocBudgetRow)
+            .Select(row => ((PocBudgetRow)row.DataContext!).ConceptId)
+            .ToHashSet();
+        var hierarchy = BuildHierarchy(rows);
+        var targetIndex = -1;
+        RowReorderPlanBuilder.Plan? movePlan = null;
+        var beforeParents = structuralParentsBefore;
+        foreach (var index in Enumerable.Range(0, rows.Length))
+        {
+            if (!rows[index].Concepto.EsAgrupador || rows[index].ConceptId == oldParentId
+                || !realizedIds.Contains(rows[index].ConceptId)
+                || BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, index).Count <= 1)
+                continue;
+            var candidate = RowReorderPlanBuilder.Build(rows, [originIndex], originIndex, index,
+                controller.Session!.Project.Id);
+            if (candidate.Command is null
+                || candidate.ResultingParentIds.GetValueOrDefault(origin.ConceptId) != rows[index].ConceptId
+                || candidate.ResultingParentIds.Any(pair =>
+                    pair.Key != origin.ConceptId && beforeParents.GetValueOrDefault(pair.Key) != pair.Value))
+                continue;
+            targetIndex = index;
+            movePlan = candidate;
+            break;
+        }
+        if (targetIndex < 0 || movePlan?.Command is null)
+            throw new InvalidOperationException("No hay agrupador no vacío visible y seguro para recibir el concepto 1.");
+
+        var targetId = rows[targetIndex].ConceptId;
+        var levelsBefore = rows.ToDictionary(row => row.ConceptId, row => row.Concepto.Nivel);
+        var totalsBefore = AggregatorAmountsById(controller.LoadRows()
+            .OrderBy(row => row.Concepto.Orden).ToArray());
+        var movedAmount = origin.Concepto.ImporteTotal;
+        DragConceptAsFirstChild(window, origin, rows[targetIndex]);
+        WaitForRowWrite(window);
+        AssertCommittedVisualAndParents(window, controller, movePlan.ResultingConceptIds,
+            movePlan.ResultingPersistedParentIds, "concepto 1 como primer hijo");
+        var movedRows = CurrentRows(window);
+        var movedConcept = movedRows.Single(row => row.ConceptId == origin.ConceptId);
+        if (movedConcept.Concepto.PadreId != targetId
+            || movedConcept.Concepto.Nivel != levelsBefore[origin.ConceptId]
+            || movedConcept.Tipo != rows[originIndex].Tipo)
+            throw new InvalidOperationException("El concepto cambió de padre, nivel o tipo de forma inesperada.");
+
+        var currentTotals = AggregatorAmountsById(controller.LoadRows()
+            .OrderBy(row => row.Concepto.Orden).ToArray());
+        var oldParentAmount = totalsBefore[oldParentId];
+        var targetAmount = totalsBefore[targetId];
+        if (currentTotals[oldParentId] != oldParentAmount - movedAmount
+            || currentTotals[targetId] != targetAmount + movedAmount)
+            throw new InvalidOperationException("SQLite no recalculó los totales del agrupador de origen y destino.");
+
+        window.BtnCerrar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!WaitUntil(() => !controller.IsSessionOpen, 15_000))
+            throw new InvalidOperationException("No cerró la sesión antes de verificar el concepto reagrupado.");
+        window.BtnReabrir.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!WaitUntil(() => controller.IsSessionOpen && window.GridPresupuesto.IsEnabled, 15_000))
+            throw new InvalidOperationException("No reabrió la copia con el concepto reagrupado.");
+        if (CurrentRows(window).Single(row => row.ConceptId == origin.ConceptId).Concepto.PadreId != targetId
+            || !DictionaryEqual(currentTotals, AggregatorAmountsById(controller.LoadRows()
+                .OrderBy(row => row.Concepto.Orden).ToArray())))
+            throw new InvalidOperationException("Padre o totales no se conservaron tras reabrir.");
+
+        rows = CurrentRows(window);
+        var sourceNow = Array.FindIndex(rows, row => row.ConceptId == origin.ConceptId);
+        var oldParentNow = Array.FindIndex(rows, row => row.ConceptId == oldParentId);
+        var firstOriginalChildNow = oldParentNow + 1;
+        if (firstOriginalChildNow >= rows.Length)
+            throw new InvalidOperationException("El agrupador original no tiene fila límite para insertar el concepto de regreso.");
+        var reversePlan = RowReorderPlanBuilder.Build(rows, [sourceNow], sourceNow, firstOriginalChildNow,
+            controller.Session!.Project.Id);
+        if (reversePlan.Command is null
+            || reversePlan.ResultingParentIds.GetValueOrDefault(origin.ConceptId) != oldParentId)
+            throw new InvalidOperationException("No se pudo planear el retorno al agrupador original "
+                + $"(command={reversePlan.Command is not null}, parent={reversePlan.ResultingParentIds.GetValueOrDefault(origin.ConceptId)}, expected={oldParentId}, drop={oldParentNow}).");
+        DragRowToPosition(window, rows[sourceNow], rows[firstOriginalChildNow], insertBefore: true);
+        WaitForRowWrite(window);
+        AssertCommittedVisualAndParents(window, controller, reversePlan.ResultingConceptIds,
+            reversePlan.ResultingPersistedParentIds, "retorno del concepto 1 al agrupador original");
+        if (!DictionaryEqual(totalsBefore, AggregatorAmountsById(controller.LoadRows()
+                .OrderBy(row => row.Concepto.Orden).ToArray())))
+            throw new InvalidOperationException("El retorno no restauró los totales de SQLite.");
+        Console.WriteLine("[ OK ] Concepto 1 insertado como primer hijo de otro agrupador no vacío, con padre y totales SQLite recalculados; "
+            + "reapertura e ida/vuelta sin cambiar nivel/tipo.");
+    }
+
+    private static void DragConceptIntoEmptyAggregatorAndBack(
+        MainWindow window, PocProjectController controller)
+    {
+        var rows = CurrentRows(window);
+        var originIndex = Array.FindIndex(rows,
+            row => row.Clave == "1" && !row.Concepto.EsAgrupador);
+        if (originIndex < 0)
+            throw new InvalidOperationException("No se encontró el concepto 1 para probar un agrupador vacío.");
+        var origin = rows[originIndex];
+        var parentId = RowReorderPlanBuilder.GetParentIds(rows).GetValueOrDefault(origin.ConceptId)
+            ?? throw new InvalidOperationException("El concepto 1 no tiene padre estructural original.");
+        using (var context = new ProjectDbContextFactory().Create(controller.CopyPath!))
+        {
+            var concept = context.ConceptosPresupuesto.Single(row => row.Id == origin.ConceptId);
+            concept.PadreId = parentId;
+            context.SaveChanges();
+        }
+        if (!window.RefrescarFilas())
+            throw new InvalidOperationException("No se pudo recargar la relación explícita sembrada en la copia.");
+        rows = CurrentRows(window);
+        originIndex = Array.FindIndex(rows, row => row.ConceptId == origin.ConceptId);
+        origin = rows[originIndex];
+
+        var emptyGroup = rows.Where((row, index) =>
+            row.Concepto.EsAgrupador && row.ConceptId != parentId
+            && BudgetHierarchyService.CollectHierarchicalBlock(BuildHierarchy(rows), index).Count == 1)
+            .FirstOrDefault();
+        if (emptyGroup is null)
+        {
+            var emptyGroupId = SeedEmptySiblingGroup(controller, origin);
+            if (!window.RefrescarFilas())
+                throw new InvalidOperationException("No se pudo recargar la fila agrupadora vacía sembrada en la copia.");
+            rows = CurrentRows(window);
+            originIndex = Array.FindIndex(rows, row => row.ConceptId == origin.ConceptId);
+            origin = rows[originIndex];
+            emptyGroup = rows.Single(row => row.ConceptId == emptyGroupId);
+        }
+
+        var realizedIds = window.GridPresupuesto.GetVisualDescendants().OfType<DataGridRow>()
+            .Where(row => row.DataContext is PocBudgetRow)
+            .Select(row => ((PocBudgetRow)row.DataContext!).ConceptId)
+            .ToHashSet();
+        if (!realizedIds.Contains(origin.ConceptId) || !realizedIds.Contains(emptyGroup.ConceptId))
+        {
+            Console.WriteLine("[ SKIP ] El agrupador vacío y el concepto 1 no caben simultáneamente en el viewport headless; "
+                + "no se envió un gesto de ratón parcial.");
+            return;
+        }
+
+        var targetIndex = Array.FindIndex(rows, row => row.ConceptId == emptyGroup.ConceptId);
+        var plan = RowReorderPlanBuilder.Build(rows, [originIndex], originIndex, targetIndex + 1,
+            controller.Session!.Project.Id);
+        if (plan.Command is null || plan.ResultingParentIds.GetValueOrDefault(origin.ConceptId) != emptyGroup.ConceptId)
+            throw new InvalidOperationException("La inserción inmediatamente después del encabezado vacío no quedó como primer hijo: "
+                + $"plan={plan.Command is not null}, padre={plan.ResultingParentIds.GetValueOrDefault(origin.ConceptId)}, "
+                + $"target={emptyGroup.ConceptId}, destino={targetIndex}, origin={originIndex}, "
+                + $"grupoTipo={emptyGroup.Tipo}, nivel={emptyGroup.Concepto.Nivel}.");
+        var beforeParents = PersistedParentMap(rows);
+        var otherParentChanges = plan.ResultingPersistedParentIds.Any(pair =>
+            pair.Key != origin.ConceptId && beforeParents.GetValueOrDefault(pair.Key) != pair.Value);
+        if (otherParentChanges)
+            throw new InvalidOperationException("Insertar en el agrupador vacío reparentaría otras filas.");
+
+        var totalsBefore = AggregatorAmountsById(controller.LoadRows()
+            .OrderBy(row => row.Concepto.Orden).ToArray());
+        var amount = origin.Concepto.ImporteTotal;
+        DragConceptAsFirstChild(window, origin, emptyGroup);
+        WaitForRowWrite(window);
+        AssertCommittedVisualAndParents(window, controller, plan.ResultingConceptIds,
+            plan.ResultingPersistedParentIds, "concepto como primer hijo de agrupador vacío");
+        var totalsAfter = AggregatorAmountsById(controller.LoadRows()
+            .OrderBy(row => row.Concepto.Orden).ToArray());
+        if (totalsAfter[emptyGroup.ConceptId] != amount
+            || totalsAfter[parentId] != totalsBefore[parentId] - amount)
+            throw new InvalidOperationException("El agrupador vacío no recibió el concepto ni recalculó los importes.");
+
+        window.BtnCerrar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!WaitUntil(() => !controller.IsSessionOpen, 15_000))
+            throw new InvalidOperationException("No cerró para comprobar el agrupador vacío tras reabrir.");
+        window.BtnReabrir.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!WaitUntil(() => controller.IsSessionOpen && window.GridPresupuesto.IsEnabled, 15_000)
+            || CurrentRows(window).Single(row => row.ConceptId == origin.ConceptId).Concepto.PadreId
+                != emptyGroup.ConceptId)
+            throw new InvalidOperationException("El padre del primer hijo no sobrevivió a la reapertura.");
+
+        rows = CurrentRows(window);
+        var currentOriginIndex = Array.FindIndex(rows, row => row.ConceptId == origin.ConceptId);
+        var oldParentIndex = Array.FindIndex(rows, row => row.ConceptId == parentId);
+        var oldParentBoundary = oldParentIndex + 1;
+        if (oldParentIndex < 0 || oldParentBoundary >= rows.Length)
+            throw new InvalidOperationException("No existe fila límite para retornar al agrupador original.");
+        var reverse = RowReorderPlanBuilder.Build(rows, [currentOriginIndex], currentOriginIndex,
+            oldParentBoundary, controller.Session!.Project.Id);
+        if (reverse.Command is null || reverse.ResultingParentIds.GetValueOrDefault(origin.ConceptId) != parentId)
+            throw new InvalidOperationException("No se pudo planear el retorno al agrupador original.");
+        DragRowToPosition(window, rows[currentOriginIndex], rows[oldParentBoundary], insertBefore: true);
+        WaitForRowWrite(window);
+        var returnedRows = CurrentRows(window);
+        if (returnedRows.Single(row => row.ConceptId == origin.ConceptId).Concepto.PadreId != parentId
+            || PersistedParentMap(controller.LoadRows()).GetValueOrDefault(origin.ConceptId) != parentId)
+            throw new InvalidOperationException("El retorno no restauró el padre original en SQLite.");
+        if (!DictionaryEqual(totalsBefore, AggregatorAmountsById(controller.LoadRows()
+                .OrderBy(row => row.Concepto.Orden).ToArray())))
+            throw new InvalidOperationException("El retorno desde el agrupador vacío no restauró los totales.");
+        Console.WriteLine("[ OK ] Agrupador vacío recibió inmediatamente el concepto como primer hijo; padres/totales SQLite, "
+            + "reapertura e ida/vuelta verificados.");
+    }
+
+    private static int SeedEmptySiblingGroup(PocProjectController controller, PocBudgetRow child)
+    {
+        using var context = new ProjectDbContextFactory().Create(controller.CopyPath!);
+        var concepts = context.ConceptosPresupuesto
+            .Where(concept => concept.ProyectoId == controller.Session!.Project.Id)
+            .OrderBy(concept => concept.Orden)
+            .ToList();
+        var source = concepts.Single(concept => concept.Id == child.ConceptId);
+        var parent = concepts.Single(concept => concept.Id == source.PadreId);
+        var parentIndex = concepts.FindIndex(concept => concept.Id == parent.Id);
+        var insertOrder = concepts.Where((concept, index) => index > parentIndex
+                && concept.Nivel <= parent.Nivel)
+            .Select(concept => (int?)concept.Orden)
+            .FirstOrDefault() ?? concepts.Max(concept => concept.Orden) + 1;
+        foreach (var concept in concepts.Where(concept => concept.Orden >= insertOrder))
+            concept.Orden++;
+
+        var now = DateTime.Now;
+        var group = new SOPRO.Core.Entities.ConceptoPresupuesto
+        {
+            ProyectoId = parent.ProyectoId,
+            Clave = "POC-EMPTY-" + Guid.NewGuid().ToString("N")[..8],
+            Descripcion = "Agrupador vacío de prueba",
+            Unidad = string.Empty,
+            Nivel = parent.Nivel,
+            EsAgrupador = true,
+            PadreId = parent.PadreId,
+            Orden = insertOrder,
+            Cantidad = 0m,
+            FechaCreacion = now,
+            FechaModificacion = now,
+            ColumnasPersonalizadasJSON = "{}",
+            Notas = string.Empty
+        };
+        context.ConceptosPresupuesto.Add(group);
+        context.SaveChanges();
+        return group.Id;
+    }
+
+    private static void DragConceptAsFirstChild(MainWindow window, PocBudgetRow origin, PocBudgetRow targetGroup)
+    {
+        var start = PointForCell(window, origin, "Fila");
+        var target = PointForCell(window, targetGroup, "Fila");
+        var end = new Point(target.X, target.Y + 8);
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+        if (!window.RowDragIndicatorVisibleForProbe
+            || window.RowDragLabelTextForProbe != "Insertar como primer hijo")
+            throw new InvalidOperationException("El indicador no identificó la inserción inmediata como primer hijo.");
+        window.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+    }
+
     private static void DragAggregatorAroundSiblingAndReopen(
         MainWindow window, PocProjectController controller)
     {
@@ -274,7 +539,7 @@ public static class RowReorderUiProbe
 
         DragRowToPosition(window, rows[sourceIndex], rows[targetBlock[^1]], insertBefore: false);
         WaitForRowWrite(window);
-        AssertCommittedVisualAndParents(window, controller, afterPlan.ResultingConceptIds, parentMap,
+        AssertCommittedVisualAndParents(window, controller, afterPlan.ResultingConceptIds, afterPlan.ResultingPersistedParentIds,
             "arrastre después del agrupador hermano");
         AssertBlockConsecutive(CurrentRows(window), sourceBlock.Select(index => rows[index].ConceptId).ToArray());
         AssertBlockConsecutive(CurrentRows(window), targetBlock.Select(index => rows[index].ConceptId).ToArray());
@@ -289,7 +554,7 @@ public static class RowReorderUiProbe
         window.BtnReabrir.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (!WaitUntil(() => controller.IsSessionOpen && window.GridPresupuesto.IsEnabled, 15_000))
             throw new InvalidOperationException("No reabrió la copia tras el arrastre de agrupador.");
-        AssertCommittedVisualAndParents(window, controller, afterPlan.ResultingConceptIds, parentMap,
+        AssertCommittedVisualAndParents(window, controller, afterPlan.ResultingConceptIds, afterPlan.ResultingPersistedParentIds,
             "reapertura del arrastre de agrupador");
         if (!DictionaryEqual(totalsBefore, AggregatorAmountsById(CurrentRows(window))))
             throw new InvalidOperationException("La reapertura no conservó los importes de los agrupadores.");
@@ -308,7 +573,7 @@ public static class RowReorderUiProbe
         DragRowToPosition(window, reopenedRows[sourceIndexNow], reopenedRows[targetIndexNow],
             insertBefore: true);
         WaitForRowWrite(window);
-        AssertCommittedVisualAndParents(window, controller, beforePlan.ResultingConceptIds, parentMap,
+        AssertCommittedVisualAndParents(window, controller, beforePlan.ResultingConceptIds, beforePlan.ResultingPersistedParentIds,
             "arrastre antes del agrupador hermano");
         AssertBlockConsecutive(CurrentRows(window), sourceBlock.Select(index => rows[index].ConceptId).ToArray());
         AssertBlockConsecutive(CurrentRows(window), targetBlock.Select(index => rows[index].ConceptId).ToArray());
@@ -323,22 +588,25 @@ public static class RowReorderUiProbe
     }
 
     private static bool SameParents(
-        IReadOnlyDictionary<int, int> expected, IReadOnlyDictionary<int, int> actual)
+        IReadOnlyDictionary<int, int?> expected, IReadOnlyDictionary<int, int?> actual)
         => expected.Count == actual.Count
             && expected.All(pair => actual.TryGetValue(pair.Key, out var parent) && parent == pair.Value);
 
     private static void AssertCommittedVisualAndParents(
         MainWindow window, PocProjectController controller, IReadOnlyList<int> expectedOrder,
-        IReadOnlyDictionary<int, int> expectedParents, string stage)
+        IReadOnlyDictionary<int, int?> expectedParents, string stage)
     {
         var rows = CurrentRows(window);
         AssertOrder(rows, expectedOrder, stage);
         if (!ReadOrder(controller.CopyPath!).SequenceEqual(expectedOrder)
-            || !SameParents(expectedParents, ParentMap(controller.LoadRows()
+            || !SameParents(expectedParents, PersistedParentMap(controller.LoadRows()
                 .OrderBy(row => row.Concepto.Orden).ToArray())))
             throw new InvalidOperationException($"{stage}: orden/padres de SQLite no coinciden.");
         AssertRenderedRowOrder(window, controller.CopyPath!, stage);
     }
+
+    private static Dictionary<int, int?> PersistedParentMap(IReadOnlyList<PocBudgetRow> rows)
+        => rows.ToDictionary(row => row.ConceptId, row => row.Concepto.PadreId);
 
     private static void DragRowToPosition(
         MainWindow window, PocBudgetRow origin, PocBudgetRow target, bool insertBefore,
@@ -350,7 +618,13 @@ public static class RowReorderUiProbe
         window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
         window.MouseMove(end, RawInputModifiers.LeftMouseButton);
         Dispatcher.UIThread.RunJobs();
-        var expectedLabel = insertBefore ? "Insertar antes" : "Insertar después";
+        var expectedLabel = insertBefore
+            ? "Insertar antes"
+            : !origin.Concepto.EsAgrupador && target.Concepto.EsAgrupador
+                ? "Insertar como primer hijo"
+                : origin.Concepto.EsAgrupador && target.Concepto.EsAgrupador
+                    ? "Después del bloque"
+                    : "Insertar después";
         if (!window.RowDragIndicatorVisibleForProbe
             || window.RowDragLabelTextForProbe != expectedLabel)
             throw new InvalidOperationException($"El indicador de destino no mostró «{expectedLabel}».");
@@ -398,7 +672,7 @@ public static class RowReorderUiProbe
         window.SeleccionarFilaCompleta(rows[selected[0]].ConceptId, extender: false, alternar: false);
         window.SeleccionarFilaCompleta(rows[selected[1]].ConceptId, extender: true, alternar: false);
         var sourceBlockIds = plan.Block.Rows.Select(index => rows[index].ConceptId).ToArray();
-        var expectedParents = ParentMap(rows);
+        var expectedParents = plan.ResultingPersistedParentIds;
         DragRowToPosition(window, rows[origin], rows[target], insertBefore);
         WaitForRowWrite(window);
         AssertCommittedVisualAndParents(window, controller, plan.ResultingConceptIds, expectedParents,
@@ -437,7 +711,7 @@ public static class RowReorderUiProbe
 
         var untouchedId = rows[otherIndex].ConceptId;
         var beforeIds = rows.Select(row => row.ConceptId).ToArray();
-        expectedParents = ParentMap(rows);
+        expectedParents = plan.ResultingPersistedParentIds;
         window.SeleccionarFilaCompleta(untouchedId, extender: false, alternar: false);
         window.SeleccionarFilaCompleta(rows[originIndex].ConceptId, extender: false, alternar: true);
         DragRowToPosition(window, rows[originIndex], rows[originIndex + 1], insertBefore: false);
@@ -456,7 +730,7 @@ public static class RowReorderUiProbe
     {
         var rows = CurrentRows(window);
         var hierarchy = BuildHierarchy(rows);
-        var parents = ParentMap(rows);
+        IReadOnlyDictionary<int, int?> parents = RowReorderPlanBuilder.GetParentIds(rows);
         RowReorderPlanBuilder.Plan? plan = null;
         var originIndex = -1;
         for (var i = rows.Length - 2; i >= 0; i--)
@@ -486,7 +760,7 @@ public static class RowReorderUiProbe
         Dispatcher.UIThread.RunJobs();
         DragRowToPosition(window, rows[originIndex], rows[^1], insertBefore: false);
         WaitForRowWrite(window);
-        AssertCommittedVisualAndParents(window, controller, plan.ResultingConceptIds, parents,
+        AssertCommittedVisualAndParents(window, controller, plan.ResultingConceptIds, plan.ResultingPersistedParentIds,
             "destino después de la última fila visible");
         var ids = CurrentRows(window).Select(row => row.ConceptId).ToArray();
         var sourceBlock = plan.Block.Rows.Select(index => rows[index].ConceptId).ToArray();
@@ -663,7 +937,10 @@ public static class RowReorderUiProbe
         (moveUp ? window.BtnMoverFilaAbajo : window.BtnMoverFilaArriba)
             .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         WaitForRowWrite(window);
-        AssertOrder(CurrentRows(window), originalOrder, "movimiento inverso");
+        var reversedOrder = CurrentRows(window).Select(row => row.ConceptId).ToArray();
+        if (!reversedOrder.SequenceEqual(originalOrder))
+            throw new InvalidOperationException("Orden incorrecto en movimiento inverso: "
+                + $"esperado=[{string.Join(",", originalOrder)}], actual=[{string.Join(",", reversedOrder)}].");
         if (!ParentMap(CurrentRows(window)).OrderBy(pair => pair.Key).SequenceEqual(
                 originalParents.OrderBy(pair => pair.Key)))
             throw new InvalidOperationException("El movimiento inverso no restauró los padres originales.");
@@ -895,14 +1172,14 @@ public static class RowReorderUiProbe
             Importe = row.Concepto.ImporteTotal
         }).ToArray();
 
-    private static Dictionary<int, int> ParentMap(IReadOnlyList<PocBudgetRow> rows)
+    private static Dictionary<int, int?> ParentMap(IReadOnlyList<PocBudgetRow> rows)
     {
         var hierarchy = BuildHierarchy(rows);
         return rows.Select((row, index) =>
         {
             var parent = BudgetHierarchyService.FindParentIndex(hierarchy, index);
-            return new KeyValuePair<int, int>(row.ConceptId,
-                parent >= 0 ? rows[parent].ConceptId : 0);
+            return new KeyValuePair<int, int?>(row.ConceptId,
+                parent >= 0 ? rows[parent].ConceptId : null);
         }).ToDictionary(pair => pair.Key, pair => pair.Value);
     }
 

@@ -777,11 +777,41 @@ public class ProgramacionSynchronizationAtomicityTests
         try
         {
             int proyectoId;
+            int parentChapterId;
+            int leafId;
             using (var ctx = TestDbFactory.CreateContextAt(dbPath))
             {
                 proyectoId = CrearProyecto(ctx, "Proyecto generación");
-                CrearConcepto(ctx, proyectoId, "C-01", 10m, 100m, 1);
+                var chapter1 = new ConceptoPresupuesto
+                {
+                    ProyectoId = proyectoId, Clave = "CAP-01", Descripcion = "Capítulo 1",
+                    EsAgrupador = true, Nivel = 0, Orden = 0, Unidad = string.Empty
+                };
+                var chapter2 = new ConceptoPresupuesto
+                {
+                    ProyectoId = proyectoId, Clave = "CAP-02", Descripcion = "Capítulo 2",
+                    EsAgrupador = true, Nivel = 0, Orden = 2, Unidad = string.Empty
+                };
+                ctx.ConceptosPresupuesto.AddRange(chapter1, chapter2);
                 ctx.SaveChanges();
+                var leaf = CrearConcepto(ctx, proyectoId, "C-01", 10m, 100m, 1);
+                leaf.PadreId = chapter1.Id;
+                ctx.SaveChanges();
+                parentChapterId = chapter2.Id;
+                leafId = leaf.Id;
+
+                var reorder = BudgetPersistenceService.ExecuteReorderCommand(
+                    new ProjectDbContextFactory(),
+                    dbPath,
+                    new BudgetReorderCommand(proyectoId, new[]
+                    {
+                        new BudgetReorderTarget(chapter1.Id, 0, 0, 0, true, null),
+                        new BudgetReorderTarget(chapter2.Id, 2, 1, 0, true, null),
+                        new BudgetReorderTarget(leaf.Id, 1, 2, 1, false, chapter1.Id)
+                    }));
+                Assert.AreEqual(BudgetOperationStatus.Committed, reorder.Status, reorder.Message);
+                Assert.AreEqual(parentChapterId,
+                    reorder.Confirmed!.Order.Single(row => row.ConceptId == leafId).ParentId);
             }
 
             var probe = new ProbeState();
@@ -802,6 +832,11 @@ public class ProgramacionSynchronizationAtomicityTests
             using var ctxVerificacion = new SOPROContext(dbPath);
             Assert.IsTrue(ctxVerificacion.ProgramasObra.Any(p => p.Id == result.ProgramaObraId));
             Assert.IsTrue(ctxVerificacion.PeriodosPrograma.Any(p => p.ProgramaObraId == result.ProgramaObraId));
+            var activities = ctxVerificacion.ActividadesProgramadas.AsNoTracking()
+                .Where(activity => activity.ProgramaObraId == result.ProgramaObraId)
+                .ToDictionary(activity => activity.ConceptoPresupuestoId!.Value);
+            Assert.AreEqual(activities[parentChapterId].Id, activities[leafId].ActividadPadreId,
+                "La programación respeta el PadreId explícito ya persistido tras reubicar la hoja.");
         }
         finally
         {

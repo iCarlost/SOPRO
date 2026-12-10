@@ -10,6 +10,8 @@ internal static class RowReorderPlanBuilder
         BudgetGridInteractionService.RowDragBlock Block,
         BudgetGridInteractionService.RowDragPlacement Placement,
         IReadOnlyList<int> ResultingConceptIds,
+        IReadOnlyDictionary<int, int?> ResultingParentIds,
+        IReadOnlyDictionary<int, int?> ResultingPersistedParentIds,
         BudgetReorderCommand? Command);
 
     internal static Plan Build(
@@ -38,7 +40,8 @@ internal static class RowReorderPlanBuilder
         var placement = BudgetGridInteractionService.ResolveRowDragPlacement(
             block.Rows, dropIndex, lastContentRow, rows.Count);
         if (!block.IsValid || !placement.IsValid || placement.IsNoOp)
-            return new(block, placement, rows.Select(row => row.ConceptId).ToArray(), null);
+            return new(block, placement, rows.Select(row => row.ConceptId).ToArray(),
+                GetParentIds(rows), PersistedParentIds(rows), null);
 
         var movingIndexes = block.Rows.ToHashSet();
         var reordered = rows.Where((_, index) => !movingIndexes.Contains(index))
@@ -49,14 +52,25 @@ internal static class RowReorderPlanBuilder
             throw new InvalidOperationException("El plan no conserva exactamente todas las filas.");
 
         var byId = rows.ToDictionary(row => row.ConceptId);
+        var resultingRows = reordered.Select(id => byId[id]).ToArray();
+        var parentIds = GetParentIds(resultingRows);
+        var originalStructuralParents = GetParentIds(rows);
+        var resultingPersistedParentIds = PersistedParentIds(rows).ToDictionary(pair => pair.Key, pair => pair.Value);
+        foreach (var pair in parentIds)
+        {
+            if (originalStructuralParents.GetValueOrDefault(pair.Key) != pair.Value)
+                resultingPersistedParentIds[pair.Key] = pair.Value;
+        }
         var targets = reordered.Select((id, proposedOrder) =>
         {
             var concept = byId[id].Concepto;
             return new BudgetReorderTarget(
-                concept.Id, concept.Orden, proposedOrder, concept.Nivel, concept.EsAgrupador);
+                concept.Id, concept.Orden, proposedOrder, concept.Nivel, concept.EsAgrupador,
+                concept.PadreId);
         }).ToArray();
 
-        return new(block, placement, reordered, new BudgetReorderCommand(projectId, targets));
+        return new(block, placement, reordered, parentIds, resultingPersistedParentIds,
+            new BudgetReorderCommand(projectId, targets));
     }
 
     internal static Plan? BuildAdjacentMove(
@@ -160,4 +174,25 @@ internal static class RowReorderPlanBuilder
         }
         return boundaryPlan;
     }
+
+    internal static IReadOnlyDictionary<int, int?> GetParentIds(IReadOnlyList<PocBudgetRow> rows)
+    {
+        var hierarchy = rows.Select((row, index) => new BudgetHierarchyRow
+        {
+            RowIndex = index,
+            Tipo = row.Concepto.EsAgrupador ? row.Tipo : "Concepto",
+            HasContent = row.ConceptId > 0,
+            IsConcept = !row.Concepto.EsAgrupador
+        }).ToArray();
+
+        return rows.Select((row, index) =>
+        {
+            var parentIndex = BudgetHierarchyService.FindParentIndex(hierarchy, index);
+            return new KeyValuePair<int, int?>(row.ConceptId,
+                parentIndex >= 0 ? rows[parentIndex].ConceptId : null);
+        }).ToDictionary(pair => pair.Key, pair => pair.Value);
+    }
+
+    private static IReadOnlyDictionary<int, int?> PersistedParentIds(IReadOnlyList<PocBudgetRow> rows)
+        => rows.ToDictionary(row => row.ConceptId, row => row.Concepto.PadreId);
 }

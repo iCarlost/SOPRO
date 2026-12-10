@@ -145,7 +145,7 @@ namespace SOPRO.WinForms.Forms
                 {
                     var entidad = ResolverEntidadCompartida(filasPorConcepto, filaConfirmada.ConceptId);
                     if (entidad is not null)
-                        SincronizarOrdenEntidadCompartida(entidad, filaConfirmada.Order);
+                        SincronizarOrdenEntidadCompartida(entidad, filaConfirmada.Order, filaConfirmada.ParentId);
                 }
 
                 foreach (var agrupador in confirmado.Aggregators)
@@ -170,9 +170,11 @@ namespace SOPRO.WinForms.Forms
             }
         }
 
-        private void SincronizarOrdenEntidadCompartida(ConceptoPresupuesto entidad, int orden)
+        private void SincronizarOrdenEntidadCompartida(
+            ConceptoPresupuesto entidad, int orden, int? padreId)
         {
             entidad.Orden = orden;
+            entidad.PadreId = padreId;
 
             var entry = _context.Entry(entidad);
             if (entry.State == EntityState.Detached) return;

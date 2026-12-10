@@ -781,13 +781,41 @@ namespace Sopro.DesktopPoc
             var midpoint = target.Position!.Value.Y + target.Height / 2;
             _rowDragInsertBefore = overlayPoint.Value.Y < midpoint;
             _rowDragDropIndex = target.Index;
+            var markerTarget = target;
+            var label = _rowDragInsertBefore ? "Insertar antes" : "Insertar después";
+            if (!_rowDragInsertBefore && _rowDragOrigin is { Concepto.EsAgrupador: false }
+                && _rows[target.Index].Concepto.EsAgrupador)
+            {
+                label = "Insertar como primer hijo";
+            }
+            else if (!_rowDragInsertBefore && _rowDragOrigin is { Concepto.EsAgrupador: true }
+                && _rows[target.Index].Concepto.EsAgrupador)
+            {
+                var hierarchy = _rows.Select((row, index) => new BudgetHierarchyRow
+                {
+                    RowIndex = index,
+                    Tipo = row.Concepto.EsAgrupador ? row.Tipo : "Concepto",
+                    HasContent = row.ConceptId > 0,
+                    IsConcept = !row.Concepto.EsAgrupador
+                }).ToArray();
+                var targetBlock = BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, target.Index);
+                var blockEnd = targetBlock.Count > 0 ? targetBlock[^1] : target.Index;
+                markerTarget = rows.FirstOrDefault(row => row.Index == blockEnd);
+                if (markerTarget is null)
+                {
+                    OcultarIndicadorArrastre();
+                    return;
+                }
+                label = "Después del bloque";
+            }
+
             var lineY = _rowDragInsertBefore
-                ? target.Position.Value.Y
-                : target.Position.Value.Y + target.Height;
+                ? markerTarget.Position!.Value.Y
+                : markerTarget.Position!.Value.Y + markerTarget.Height;
             RowDragIndicator.Width = Math.Max(40, RowDragOverlay.Bounds.Width - 16);
             Canvas.SetLeft(RowDragIndicator, 8);
             Canvas.SetTop(RowDragIndicator, lineY - 1.5);
-            RowDragLabelText.Text = _rowDragInsertBefore ? "Insertar antes" : "Insertar después";
+            RowDragLabelText.Text = label;
             RowDragLabel.IsVisible = RowDragIndicator.IsVisible = true;
             Canvas.SetLeft(RowDragLabel, 12);
             Canvas.SetTop(RowDragLabel, Math.Max(0, lineY - 24));
@@ -841,9 +869,12 @@ namespace Sopro.DesktopPoc
 
             if (!insertBefore && rows[targetIndex].Concepto.EsAgrupador)
             {
-                var targetBlock = BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, targetIndex);
-                if (targetBlock.Count > 0)
-                    targetIndex = targetBlock[^1];
+                if (origin.Concepto.EsAgrupador)
+                {
+                    var targetBlock = BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, targetIndex);
+                    if (targetBlock.Count > 0)
+                        targetIndex = targetBlock[^1];
+                }
             }
             var dropIndex = targetIndex;
             if (targetIndex < block.FirstRow && !insertBefore)
@@ -858,9 +889,9 @@ namespace Sopro.DesktopPoc
                     _controller.Session!.Project.Id);
                 if (plan.Command is null)
                     return;
-                if (!MantienePadres(rows, plan.ResultingConceptIds))
+                if (!EsMovimientoJerarquicoSeguro(rows, plan))
                 {
-                    Log("Ese destino cambiaría la jerarquía. El movimiento se canceló para no separar ni reubicar silenciosamente agrupadores; usa los botones para salir del padre.");
+                    Log("Ese destino cambiaría la jerarquía de otras filas o movería un agrupador a otro padre. El movimiento se canceló.");
                     return;
                 }
             }
@@ -872,28 +903,21 @@ namespace Sopro.DesktopPoc
             await EjecutarPlanReordenamiento(plan);
         }
 
-        private static bool MantienePadres(
-            IReadOnlyList<PocBudgetRow> original, IReadOnlyList<int> resultingIds)
+        private static bool EsMovimientoJerarquicoSeguro(
+            IReadOnlyList<PocBudgetRow> original, RowReorderPlanBuilder.Plan plan)
         {
-            static Dictionary<int, int> Parents(IReadOnlyList<PocBudgetRow> rows)
+            var before = RowReorderPlanBuilder.GetParentIds(original);
+            var movedIds = plan.Block.Rows.Select(index => original[index].ConceptId).ToHashSet();
+            foreach (var row in original)
             {
-                var hierarchy = rows.Select((row, index) => new BudgetHierarchyRow
-                {
-                    RowIndex = index,
-                    Tipo = row.Concepto.EsAgrupador ? row.Tipo : "Concepto",
-                    HasContent = row.ConceptId > 0,
-                    IsConcept = !row.Concepto.EsAgrupador
-                }).ToArray();
-                return rows.Select((row, index) => new KeyValuePair<int, int>(
-                    row.ConceptId,
-                    BudgetHierarchyService.FindParentIndex(hierarchy, index) is var parent && parent >= 0
-                        ? rows[parent].ConceptId : 0)).ToDictionary(pair => pair.Key, pair => pair.Value);
+                if (before.GetValueOrDefault(row.ConceptId)
+                    == plan.ResultingParentIds.GetValueOrDefault(row.ConceptId))
+                    continue;
+                if (!movedIds.Contains(row.ConceptId) || row.Concepto.EsAgrupador
+                    || plan.Block.Rows.Any(index => original[index].Concepto.EsAgrupador))
+                    return false;
             }
-
-            var reordered = resultingIds.Select(id => original.First(row => row.ConceptId == id)).ToArray();
-            var before = Parents(original);
-            var after = Parents(reordered);
-            return before.All(pair => after.GetValueOrDefault(pair.Key, -1) == pair.Value);
+            return true;
         }
 
         internal void SeleccionarFilaCompleta(int conceptId, bool extender, bool alternar)
@@ -1014,6 +1038,35 @@ namespace Sopro.DesktopPoc
                 {
                     _rowOrderReconciliationRequired = true;
                     Log("El orden recargado no coincide con el confirmado. No se reintentó y los movimientos quedan deshabilitados.");
+                    return;
+                }
+                var confirmedParents = result.Confirmed?.Order.ToDictionary(
+                    row => row.ConceptId, row => row.ParentId);
+                var actualParents = _rows.ToDictionary(row => row.ConceptId, row => row.Concepto.PadreId);
+                if (result.IsCommitted && (confirmedParents is null
+                    || actualParents.Count != confirmedParents.Count
+                    || actualParents.Any(pair =>
+                        confirmedParents.GetValueOrDefault(pair.Key) != pair.Value)))
+                {
+                    _rowOrderReconciliationRequired = true;
+                    Log("Los padres persistidos recargados no coinciden con la confirmación. No se reintentó y los movimientos quedan deshabilitados.");
+                    return;
+                }
+                if (result.IsCommitted && (confirmedParents is null
+                    || confirmedParents.Count != plan.ResultingPersistedParentIds.Count
+                    || plan.ResultingPersistedParentIds.Any(pair =>
+                        confirmedParents.GetValueOrDefault(pair.Key) != pair.Value)))
+                {
+                    _rowOrderReconciliationRequired = true;
+                    Log("Los padres confirmados no coinciden con la intención calculada. No se reintentó y los movimientos quedan deshabilitados.");
+                    return;
+                }
+                var visualParents = RowReorderPlanBuilder.GetParentIds(_rows);
+                if (result.IsCommitted && plan.ResultingParentIds.Any(pair =>
+                        visualParents.GetValueOrDefault(pair.Key) != pair.Value))
+                {
+                    _rowOrderReconciliationRequired = true;
+                    Log("La estructura visual recargada no coincide con el destino solicitado. No se reintentó y los movimientos quedan deshabilitados.");
                     return;
                 }
 

@@ -192,7 +192,8 @@ public static class RowReorderProbe
             target.ExpectedOrder + (target.ConceptId == rows[0].ConceptId ? 100 : 0),
             target.ProposedOrder,
             target.ExpectedLevel,
-            target.ExpectedIsAggregator)).ToArray();
+            target.ExpectedIsAggregator,
+            target.ExpectedParentId)).ToArray();
         var stale = new BudgetReorderCommand(projectId, targets);
         var before = ReadOrder(controller.CopyPath!);
         var result = BudgetPersistenceService.ExecuteReorderCommand(

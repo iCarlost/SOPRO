@@ -48,6 +48,9 @@ public class FormPresupuestoReordenComandoTests
             ctx.Database.EnsureCreated();
 
             var escenario = CrearEscenario(ctx);
+            escenario.ConceptoA.PadreId = escenario.Capitulo1.Id;
+            escenario.ConceptoB.PadreId = escenario.Capitulo2.Id;
+            ctx.SaveChanges();
 
             form = new FormPresupuesto(ctx, escenario.Proyecto, new ProjectWorkspaceService(
                 Path.Combine(root, "sopro"),
@@ -83,6 +86,8 @@ public class FormPresupuestoReordenComandoTests
             Assert.AreEqual(1200m, tagCapitulo1.ImporteTotal,
                 "El agrupador confirmado se sincroniza con la entidad compartida.");
             Assert.AreEqual(0m, tagCapitulo2.ImporteTotal);
+            Assert.AreEqual(escenario.Capitulo1.Id, tagB.PadreId,
+                "La pertenencia confirmada se sincroniza en el Tag sin recargar.");
 
             Assert.AreEqual(EntityState.Unchanged, ctx.Entry(tagB).State,
                 "El Orden sincronizado queda Unchanged para no reescribirse.");
@@ -112,6 +117,25 @@ public class FormPresupuestoReordenComandoTests
             var trasGuardadoAjeno = LeerConceptosEnBase(dbPath);
             CollectionAssert.AreEqual(new[] { 0, 1, 2, 3 }, trasGuardadoAjeno.Select(c => c.Orden).ToArray(),
                 "La ruta heredada ya no reescribe el Orden.");
+
+            // Segundo reordenamiento consecutivo, sin recargar el formulario ni el contexto:
+            // el comando debe capturar el PadreId confirmado por la operación anterior.
+            filaConceptoB = BuscarFilaPorConcepto(grid, escenario.ConceptoB.Id);
+            filaCapitulo2 = BuscarFilaPorConcepto(grid, escenario.Capitulo2.Id);
+            filaMovida = grid.Rows[filaConceptoB];
+            grid.Rows.RemoveAt(filaConceptoB);
+            filaCapitulo2 = BuscarFilaPorConcepto(grid, escenario.Capitulo2.Id);
+            grid.Rows.Insert(filaCapitulo2 + 1, filaMovida);
+            Assert.IsTrue(form.EjecutarReordenPersistido());
+            Assert.AreEqual(BudgetOperationStatus.Committed, form.UltimoEstadoReorden);
+            Assert.IsFalse(form.HayReordenSinConfirmar);
+            tagB = (ConceptoPresupuesto)grid.Rows[BuscarFilaPorConcepto(grid, escenario.ConceptoB.Id)].Tag!;
+            Assert.AreEqual(escenario.Capitulo2.Id, tagB.PadreId);
+            Assert.AreEqual(EntityState.Unchanged, ctx.Entry(tagB).State);
+            Assert.IsFalse(ctx.ChangeTracker.HasChanges());
+            var segundoPersistido = LeerConceptosEnBase(dbPath);
+            Assert.AreEqual(escenario.Capitulo2.Id,
+                segundoPersistido.Single(concept => concept.Id == escenario.ConceptoB.Id).PadreId);
         }
         finally
         {
@@ -123,7 +147,7 @@ public class FormPresupuestoReordenComandoTests
     }
 
     [TestMethod]
-    public void ReordenComando_ConflictoDeOrden_ConservaElBorradorVisualSinEscribirNiEnsuciarElTracker()
+    public void ReordenComando_ConflictoDePadreObsoleto_ConservaElBorradorVisualSinEscribirNiEnsuciarElTracker()
     {
         var root = Path.Combine(Path.GetTempPath(), $"sopro_fp_reorden_conflicto_{Guid.NewGuid():N}");
         var dbPath = Path.Combine(root, "proyecto-temporal.soproproj");
@@ -150,12 +174,12 @@ public class FormPresupuestoReordenComandoTests
             int filaCapitulo2 = BuscarFilaPorConcepto(grid, escenario.Capitulo2.Id);
             Assert.IsTrue(filaConceptoB > filaCapitulo2);
 
-            // La base cambia después de cargar la vista: la base esperada del comando
-            // deja de representar lo que el usuario arrastró.
+            // Solo cambia PadreId en la base después de cargar la vista: la instantánea
+            // del padre debe detectar el estado obsoleto sin depender del Orden.
             using (var otroModulo = new SOPROContext(dbPath))
             {
                 var concepto = otroModulo.ConceptosPresupuesto.Single(c => c.Id == escenario.ConceptoB.Id);
-                concepto.Orden = 4;
+                concepto.PadreId = escenario.Capitulo1.Id;
                 otroModulo.SaveChanges();
             }
 
@@ -181,8 +205,11 @@ public class FormPresupuestoReordenComandoTests
                 "Un conflicto no deja trabajo pendiente en el contexto compartido.");
 
             var persistidos = LeerConceptosEnBase(dbPath);
-            Assert.AreEqual(4, persistidos.Single(c => c.Id == escenario.ConceptoB.Id).Orden,
-                "La base conserva el cambio ajeno, no el borrador rechazado.");
+            Assert.AreEqual(3, persistidos.Single(c => c.Id == escenario.ConceptoB.Id).Orden,
+                "La operación rechazada no modifica el Orden.");
+            Assert.AreEqual(escenario.Capitulo1.Id,
+                persistidos.Single(c => c.Id == escenario.ConceptoB.Id).PadreId,
+                "La base conserva el PadreId ajeno que causó el conflicto.");
             Assert.AreEqual(1000m, persistidos.Single(c => c.Id == escenario.Capitulo1.Id).ImporteTotal,
                 "Un conflicto no recalcula agrupadores.");
             Assert.AreEqual(200m, persistidos.Single(c => c.Id == escenario.Capitulo2.Id).ImporteTotal);

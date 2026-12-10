@@ -59,17 +59,20 @@ namespace SOPRO.Application.Models.Presupuesto
         public IReadOnlyList<BudgetConfirmedConceptRow> Aggregators { get; }
     }
 
-    /// <summary>Posición persistida confirmada para un concepto.</summary>
+    /// <summary>Posición y padre persistidos confirmados para un concepto.</summary>
     public sealed class BudgetConfirmedConceptOrder
     {
-        internal BudgetConfirmedConceptOrder(int conceptId, int order)
+        internal BudgetConfirmedConceptOrder(int conceptId, int order, int? parentId)
         {
             ConceptId = conceptId;
             Order = order;
+            ParentId = parentId;
         }
 
         public int ConceptId { get; }
 
         public int Order { get; }
+
+        public int? ParentId { get; }
     }
 }

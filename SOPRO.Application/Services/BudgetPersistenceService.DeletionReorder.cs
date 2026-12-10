@@ -192,7 +192,8 @@ namespace SOPRO.Application.Services
                 var concepto = porId[target.ConceptId];
                 if (concepto.Orden != target.ExpectedOrder
                     || concepto.Nivel != target.ExpectedLevel
-                    || concepto.EsAgrupador != target.ExpectedIsAggregator)
+                    || concepto.EsAgrupador != target.ExpectedIsAggregator
+                    || concepto.PadreId != target.ExpectedParentId)
                 {
                     return BudgetWriteStep<BudgetReorderSnapshot>.Abort(
                         BudgetOperationResult.Conflict(
@@ -201,15 +202,53 @@ namespace SOPRO.Application.Services
                 }
             }
 
+            var ordenAntes = conceptos
+                .OrderBy(c => c.Orden)
+                .ThenBy(c => c.Id)
+                .ToList();
+
+            var padresEstructuralesAntes = BudgetHierarchyService.BuildStructuralParentMap(ordenAntes);
+
             foreach (var target in command.Targets)
                 porId[target.ConceptId].Orden = target.ProposedOrder;
 
-            // La jerarquía se infiere por Orden/Nivel: recalcular sobre la lista ya
-            // reordenada evita el orden obsoleto que devolvería una consulta a la base.
+            // El mapa es estructural, igual que la grilla: los agrupadores usan su nivel
+            // tipado y las hojas siempre ocupan el nivel Concepto. No se usa PadreId
+            // para inferir la estructura, pues puede ser null histórico o estar desfasado.
             var ordenados = conceptos
                 .OrderBy(c => c.Orden)
                 .ThenBy(c => c.Id)
                 .ToList();
+            var padresEstructuralesDespues = BudgetHierarchyService.BuildStructuralParentMap(ordenados);
+
+            foreach (var concepto in ordenados)
+            {
+                if (padresEstructuralesAntes[concepto.Id] == padresEstructuralesDespues[concepto.Id])
+                    continue;
+
+                var nuevoPadreId = padresEstructuralesDespues[concepto.Id];
+                if (nuevoPadreId is int parentId)
+                {
+                    if (!porId.TryGetValue(parentId, out var parent) || parent.ProyectoId != command.ProjectId
+                        || !parent.EsAgrupador || parentId == concepto.Id)
+                        return BudgetWriteStep<BudgetReorderSnapshot>.Abort(
+                            BudgetOperationResult.Conflict(
+                                "La jerarquía propuesta contiene un padre no válido; la vista debe recargarse."));
+                }
+
+                concepto.PadreId = nuevoPadreId;
+            }
+
+            var padrePersistidoInvalido = ordenados.FirstOrDefault(concepto =>
+                concepto.PadreId is int parentId
+                && (!porId.TryGetValue(parentId, out var parent)
+                    || parent.ProyectoId != command.ProjectId
+                    || !parent.EsAgrupador
+                    || parentId == concepto.Id));
+            if (padrePersistidoInvalido is not null || HasParentCycle(ordenados))
+                return BudgetWriteStep<BudgetReorderSnapshot>.Abort(
+                    BudgetOperationResult.Conflict(
+                        "La jerarquía persistida contiene padres inválidos o un ciclo; debe corregirse antes de reordenar."));
 
             PricePropagationService.ActualizarAgrupadores(proyecto, ordenados);
 
@@ -217,7 +256,8 @@ namespace SOPRO.Application.Services
                 command.ProjectId,
                 command.Targets
                     .OrderBy(t => t.ProposedOrder)
-                    .Select(t => new BudgetConfirmedConceptOrder(t.ConceptId, t.ProposedOrder))
+                    .Select(t => new BudgetConfirmedConceptOrder(
+                        t.ConceptId, t.ProposedOrder, porId[t.ConceptId].PadreId))
                     .ToArray(),
                 ordenados
                     .Where(c => c.EsAgrupador)
@@ -226,5 +266,28 @@ namespace SOPRO.Application.Services
 
             return BudgetWriteStep<BudgetReorderSnapshot>.Commit(snapshot, ids);
         }
+
+        private static bool HasParentCycle(IReadOnlyList<ConceptoPresupuesto> concepts)
+        {
+            var parentById = concepts.ToDictionary(concept => concept.Id, concept => concept.PadreId);
+            var completed = new HashSet<int>();
+            foreach (var concept in concepts)
+            {
+                var path = new HashSet<int>();
+                int? currentId = concept.Id;
+                while (currentId is int id && parentById.TryGetValue(id, out int? parentId))
+                {
+                    if (completed.Contains(id))
+                        break;
+                    if (!path.Add(id))
+                        return true;
+                    currentId = parentId;
+                }
+                completed.UnionWith(path);
+            }
+
+            return false;
+        }
+
     }
 }

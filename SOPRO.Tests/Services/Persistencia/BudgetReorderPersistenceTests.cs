@@ -45,10 +45,10 @@ public class BudgetReorderPersistenceTests
                     proyectoId,
                     new[]
                     {
-                        new BudgetReorderTarget(capitulo1Id, 0, 0, 0, true),
-                        new BudgetReorderTarget(conceptoAId, 1, 1, 1, false),
-                        new BudgetReorderTarget(conceptoBId, 3, 2, 1, false),
-                        new BudgetReorderTarget(capitulo2Id, 2, 3, 0, true),
+                        new BudgetReorderTarget(capitulo1Id, 0, 0, 0, true, null),
+                        new BudgetReorderTarget(conceptoAId, 1, 1, 1, false, null),
+                        new BudgetReorderTarget(conceptoBId, 3, 2, 1, false, null),
+                        new BudgetReorderTarget(capitulo2Id, 2, 3, 0, true, null),
                     });
 
                 var result = BudgetPersistenceService.ExecuteReorderCommand(
@@ -71,6 +71,10 @@ public class BudgetReorderPersistenceTests
 
                 var capitulo1 = result.Confirmed.Aggregators.Single(a => a.ConceptId == capitulo1Id);
                 var capitulo2 = result.Confirmed.Aggregators.Single(a => a.ConceptId == capitulo2Id);
+                Assert.AreEqual(capitulo1Id,
+                    result.Confirmed.Order.Single(row => row.ConceptId == conceptoBId).ParentId);
+                Assert.IsNull(result.Confirmed.Order.Single(row => row.ConceptId == conceptoAId).ParentId,
+                    "Una fila cuyo padre estructural no cambió conserva su null histórico.");
                 Assert.AreEqual(1200m, capitulo1.ImporteTotal,
                     "El capítulo 1 absorbe el concepto B tras el reordenamiento.");
                 Assert.AreEqual(1200m, capitulo1.CostoDirectoTotal);
@@ -98,7 +102,187 @@ public class BudgetReorderPersistenceTests
                 Assert.AreEqual(1200m, conceptos.Single(c => c.Id == capitulo1Id).ImporteTotal);
                 Assert.AreEqual(0m, conceptos.Single(c => c.Id == capitulo2Id).ImporteTotal,
                     "Los agrupadores recalculados se confirman en la misma escritura.");
+                Assert.AreEqual(capitulo1Id, conceptos.Single(c => c.Id == conceptoBId).PadreId);
+                Assert.IsNull(conceptos.Single(c => c.Id == conceptoAId).PadreId);
             }
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
+    public void ExecuteReorderCommand_CambiaPadreEstructural_PersistePadreYConservaNulosNoAfectados()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int proyectoId;
+            int capitulo1Id;
+            int capitulo2Id;
+            int conceptoAId;
+            int conceptoBId;
+            BudgetReorderCommand command;
+            using (var context = TestDbFactory.CreateContextAt(dbPath))
+            {
+                var scenario = CrearEscenario(context);
+                proyectoId = scenario.ProyectoId;
+                capitulo1Id = scenario.Capitulo1.Id;
+                capitulo2Id = scenario.Capitulo2.Id;
+                conceptoAId = scenario.ConceptoA.Id;
+                conceptoBId = scenario.ConceptoB.Id;
+
+                scenario.ConceptoA.PadreId = capitulo1Id;
+                scenario.ConceptoB.PadreId = capitulo2Id;
+                context.SaveChanges();
+
+                command = new BudgetReorderCommand(proyectoId, new[]
+                {
+                    new BudgetReorderTarget(capitulo1Id, 0, 0, 0, true, null),
+                    new BudgetReorderTarget(capitulo2Id, 2, 1, 0, true, null),
+                    new BudgetReorderTarget(conceptoBId, 3, 2, 1, false, capitulo2Id),
+                    new BudgetReorderTarget(conceptoAId, 1, 3, 1, false, capitulo1Id)
+                });
+
+                var result = BudgetPersistenceService.ExecuteReorderCommand(
+                    new ProjectDbContextFactory(), dbPath, command);
+                Assert.AreEqual(BudgetOperationStatus.Committed, result.Status, result.Message);
+                Assert.IsNotNull(result.Confirmed);
+                Assert.AreEqual(capitulo2Id, result.Confirmed!.Order.Single(row => row.ConceptId == conceptoAId).ParentId);
+                Assert.AreEqual(capitulo2Id, result.Confirmed.Order.Single(row => row.ConceptId == conceptoBId).ParentId);
+            }
+
+            using var verify = new SOPROContext(dbPath);
+            var persisted = verify.ConceptosPresupuesto.AsNoTracking()
+                .Where(concept => concept.ProyectoId == proyectoId).ToDictionary(concept => concept.Id);
+            Assert.AreEqual(capitulo2Id, persisted[conceptoAId].PadreId);
+            Assert.AreEqual(capitulo2Id, persisted[conceptoBId].PadreId);
+            Assert.IsNull(persisted[capitulo1Id].PadreId);
+            Assert.IsNull(persisted[capitulo2Id].PadreId);
+            Assert.AreEqual(0m, persisted[capitulo1Id].ImporteTotal);
+            Assert.AreEqual(1200m, persisted[capitulo2Id].ImporteTotal);
+
+            var deletion = BudgetPersistenceService.ExecuteDeletionCommand(
+                new ProjectDbContextFactory(),
+                dbPath,
+                new BudgetDeletionCommand(proyectoId, new[]
+                {
+                    new BudgetDeletionTarget(conceptoAId, 3, 1, expectedIsAggregator: false)
+                }));
+            Assert.AreEqual(BudgetOperationStatus.Committed, deletion.Status, deletion.Message);
+            using var afterDelete = new SOPROContext(dbPath);
+            Assert.IsFalse(afterDelete.ConceptosPresupuesto.Any(concept => concept.Id == conceptoAId));
+            Assert.AreEqual(capitulo2Id,
+                afterDelete.ConceptosPresupuesto.AsNoTracking().Single(concept => concept.Id == conceptoBId).PadreId);
+            Assert.AreEqual(200m,
+                afterDelete.ConceptosPresupuesto.AsNoTracking().Single(concept => concept.Id == capitulo2Id).ImporteTotal);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
+    public void ExecuteReorderCommand_PadreEsperadoObsoleto_ConflictaSinEscribir()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int projectId;
+            int conceptId;
+            int chapter1Id;
+            BudgetReorderCommand command;
+            using (var context = TestDbFactory.CreateContextAt(dbPath))
+            {
+                var scenario = CrearEscenario(context);
+                projectId = scenario.ProyectoId;
+                conceptId = scenario.ConceptoB.Id;
+                chapter1Id = scenario.Capitulo1.Id;
+                scenario.ConceptoB.PadreId = scenario.Capitulo2.Id;
+                context.SaveChanges();
+                command = new BudgetReorderCommand(projectId, new[]
+                {
+                    new BudgetReorderTarget(scenario.Capitulo1.Id, 0, 0, 0, true, null),
+                    new BudgetReorderTarget(scenario.ConceptoA.Id, 1, 1, 1, false, null),
+                    new BudgetReorderTarget(scenario.Capitulo2.Id, 2, 2, 0, true, null),
+                    new BudgetReorderTarget(conceptId, 3, 3, 1, false, scenario.Capitulo2.Id)
+                });
+
+                using (var concurrent = new SOPROContext(dbPath))
+                {
+                    concurrent.ConceptosPresupuesto.Single(row => row.Id == conceptId).PadreId = chapter1Id;
+                    concurrent.SaveChanges();
+                }
+
+                var result = BudgetPersistenceService.ExecuteReorderCommand(
+                    new ProjectDbContextFactory(), dbPath, command);
+                Assert.AreEqual(BudgetOperationStatus.Conflict, result.Status);
+            }
+
+            using var verify = new SOPROContext(dbPath);
+            Assert.AreEqual(chapter1Id,
+                verify.ConceptosPresupuesto.AsNoTracking().Single(row => row.Id == conceptId).PadreId);
+            Assert.AreEqual(3, verify.ConceptosPresupuesto.AsNoTracking().Single(row => row.Id == conceptId).Orden);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
+    public void ExecuteReorderCommand_FalloAlActualizarPadreRevierteOrdenPadresYTotales()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int projectId;
+            int capitulo1Id;
+            int capitulo2Id;
+            int conceptAId;
+            int conceptBId;
+            BudgetReorderCommand command;
+            using (var context = TestDbFactory.CreateContextAt(dbPath))
+            {
+                var scenario = CrearEscenario(context);
+                projectId = scenario.ProyectoId;
+                capitulo1Id = scenario.Capitulo1.Id;
+                capitulo2Id = scenario.Capitulo2.Id;
+                conceptAId = scenario.ConceptoA.Id;
+                conceptBId = scenario.ConceptoB.Id;
+                scenario.ConceptoA.PadreId = capitulo1Id;
+                scenario.ConceptoB.PadreId = capitulo2Id;
+                context.SaveChanges();
+                command = new BudgetReorderCommand(projectId, new[]
+                {
+                    new BudgetReorderTarget(capitulo1Id, 0, 0, 0, true, null),
+                    new BudgetReorderTarget(conceptBId, 3, 1, 1, false, capitulo2Id),
+                    new BudgetReorderTarget(scenario.ConceptoA.Id, 1, 2, 1, false, capitulo1Id),
+                    new BudgetReorderTarget(capitulo2Id, 2, 3, 0, true, null)
+                });
+
+                context.Database.ExecuteSqlRaw(
+                    "CREATE TRIGGER trg_fail_parent BEFORE UPDATE OF PadreId ON ConceptosPresupuesto " +
+                    "WHEN NEW.Clave = 'C-002' BEGIN SELECT RAISE(ABORT, 'fallo_simulado_padre'); END;");
+                var result = BudgetPersistenceService.ExecuteReorderCommand(
+                    new ProjectDbContextFactory(), dbPath, command);
+                Assert.AreEqual(BudgetOperationStatus.Failed, result.Status);
+                Assert.IsNull(result.Confirmed);
+            }
+
+            using var verify = new SOPROContext(dbPath);
+            var persisted = verify.ConceptosPresupuesto.AsNoTracking()
+                .Where(concept => concept.ProyectoId == projectId).ToDictionary(concept => concept.Id);
+            Assert.AreEqual(0, persisted[capitulo1Id].Orden);
+            Assert.AreEqual(1, persisted[conceptAId].Orden);
+            Assert.AreEqual(2, persisted[capitulo2Id].Orden);
+            Assert.AreEqual(3, persisted[conceptBId].Orden);
+            Assert.AreEqual(capitulo1Id, persisted[conceptAId].PadreId);
+            Assert.AreEqual(capitulo2Id, persisted[conceptBId].PadreId);
+            Assert.AreEqual(1000m, persisted[capitulo1Id].ImporteTotal);
+            Assert.AreEqual(200m, persisted[capitulo2Id].ImporteTotal);
         }
         finally
         {
@@ -181,10 +365,10 @@ public class BudgetReorderPersistenceTests
                     proyectoId,
                     new[]
                     {
-                        new BudgetReorderTarget(escenario.Capitulo1.Id, 0, 0, 0, true),
-                        new BudgetReorderTarget(escenario.ConceptoA.Id, 1, 1, 1, false),
-                        new BudgetReorderTarget(escenario.Capitulo2.Id, 2, 2, 0, true),
-                        new BudgetReorderTarget(999_999, 3, 3, 1, false),
+                        new BudgetReorderTarget(escenario.Capitulo1.Id, 0, 0, 0, true, null),
+                        new BudgetReorderTarget(escenario.ConceptoA.Id, 1, 1, 1, false, null),
+                        new BudgetReorderTarget(escenario.Capitulo2.Id, 2, 2, 0, true, null),
+                        new BudgetReorderTarget(999_999, 3, 3, 1, false, null),
                     });
 
                 var result = BudgetPersistenceService.ExecuteReorderCommand(
@@ -226,9 +410,9 @@ public class BudgetReorderPersistenceTests
                     proyectoId,
                     new[]
                     {
-                        new BudgetReorderTarget(escenario.Capitulo1.Id, 0, 0, 0, true),
-                        new BudgetReorderTarget(escenario.ConceptoA.Id, 1, 1, 1, false),
-                        new BudgetReorderTarget(escenario.Capitulo2.Id, 2, 2, 0, true),
+                        new BudgetReorderTarget(escenario.Capitulo1.Id, 0, 0, 0, true, null),
+                        new BudgetReorderTarget(escenario.ConceptoA.Id, 1, 1, 1, false, null),
+                        new BudgetReorderTarget(escenario.Capitulo2.Id, 2, 2, 0, true, null),
                     });
 
                 var result = BudgetPersistenceService.ExecuteReorderCommand(
@@ -264,25 +448,125 @@ public class BudgetReorderPersistenceTests
             1,
             new[]
             {
-                new BudgetReorderTarget(1, 0, 0, 0, true),
-                new BudgetReorderTarget(2, 1, 0, 1, false),
+                new BudgetReorderTarget(1, 0, 0, 0, true, null),
+                new BudgetReorderTarget(2, 1, 0, 1, false, null),
             }));
 
         Assert.ThrowsExactly<ArgumentException>(() => new BudgetReorderCommand(
             1,
             new[]
             {
-                new BudgetReorderTarget(1, 0, 0, 0, true),
-                new BudgetReorderTarget(2, 1, 2, 1, false),
+                new BudgetReorderTarget(1, 0, 0, 0, true, null),
+                new BudgetReorderTarget(2, 1, 2, 1, false, null),
             }));
 
         Assert.ThrowsExactly<ArgumentException>(() => new BudgetReorderCommand(
             1,
             new[]
             {
-                new BudgetReorderTarget(1, 0, 0, 0, true),
-                new BudgetReorderTarget(1, 1, 1, 1, false),
+                new BudgetReorderTarget(1, 0, 0, 0, true, null),
+                new BudgetReorderTarget(1, 1, 1, 1, false, null),
             }));
+    }
+
+    [TestMethod]
+    public void BudgetReorderTarget_ConstructorAntiguo_NoAsumePadreNuloComoSnapshot()
+    {
+        var legacyTarget = new BudgetReorderTarget(1, 0, 0, 0, true);
+        Assert.IsNull(legacyTarget.ExpectedParentId);
+        Assert.ThrowsExactly<ArgumentException>(() => new BudgetReorderCommand(1, new[] { legacyTarget }),
+            "La sobrecarga antigua sigue compilando, pero no puede inventar un snapshot null.");
+
+        var explicitNullTarget = new BudgetReorderTarget(1, 0, 0, 0, true, expectedParentId: null);
+        var command = new BudgetReorderCommand(1, new[] { explicitNullTarget });
+        Assert.IsNull(command.Targets.Single().ExpectedParentId);
+    }
+
+    [TestMethod]
+    public void ExecuteReorderCommand_PadresHistoricosInvalidosOCiclicos_SeRechazaSinEscribir()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int projectId;
+            int chapterId;
+            int chapter2Id;
+            int conceptAId;
+            int conceptBId;
+            BudgetReorderCommand command;
+            using (var context = TestDbFactory.CreateContextAt(dbPath))
+            {
+                var scenario = CrearEscenario(context);
+                projectId = scenario.ProyectoId;
+                chapterId = scenario.Capitulo1.Id;
+                chapter2Id = scenario.Capitulo2.Id;
+                conceptAId = scenario.ConceptoA.Id;
+                conceptBId = scenario.ConceptoB.Id;
+                command = new BudgetReorderCommand(projectId, new[]
+                {
+                    new BudgetReorderTarget(chapterId, 0, 0, 0, true, chapter2Id),
+                    new BudgetReorderTarget(conceptAId, 1, 1, 1, false, null),
+                    new BudgetReorderTarget(chapter2Id, 2, 2, 0, true, chapterId),
+                    new BudgetReorderTarget(conceptBId, 3, 3, 1, false, null)
+                });
+                context.Database.ExecuteSqlRaw(
+                    $"UPDATE ConceptosPresupuesto SET PadreId = {chapter2Id} WHERE Id = {chapterId}");
+                context.Database.ExecuteSqlRaw(
+                    $"UPDATE ConceptosPresupuesto SET PadreId = {chapterId} WHERE Id = {chapter2Id}");
+            }
+
+            var result = BudgetPersistenceService.ExecuteReorderCommand(
+                new ProjectDbContextFactory(), dbPath, command);
+            Assert.AreEqual(BudgetOperationStatus.Conflict, result.Status);
+            Assert.IsNull(result.Confirmed);
+
+            using var verification = new SOPROContext(dbPath);
+            Assert.AreEqual(chapter2Id, verification.ConceptosPresupuesto.Single(c => c.Id == chapterId).PadreId);
+            Assert.AreEqual(chapterId, verification.ConceptosPresupuesto.Single(c => c.Id == chapter2Id).PadreId);
+            Assert.AreEqual(0, verification.ConceptosPresupuesto.Single(c => c.Id == chapterId).Orden);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
+    }
+
+    [TestMethod]
+    public void ExecuteReorderCommand_PadreHistoricoAHoja_SeRechazaSinEscribir()
+    {
+        var dbPath = TestDbFactory.CreateTempDbPath();
+        try
+        {
+            int projectId;
+            int conceptId;
+            BudgetReorderCommand command;
+            using (var context = TestDbFactory.CreateContextAt(dbPath))
+            {
+                var scenario = CrearEscenario(context);
+                projectId = scenario.ProyectoId;
+                conceptId = scenario.ConceptoA.Id;
+                command = new BudgetReorderCommand(projectId, new[]
+                {
+                    new BudgetReorderTarget(scenario.Capitulo1.Id, 0, 0, 0, true, null),
+                    new BudgetReorderTarget(scenario.ConceptoA.Id, 1, 1, 1, false, null),
+                    new BudgetReorderTarget(scenario.Capitulo2.Id, 2, 2, 0, true, null),
+                    new BudgetReorderTarget(scenario.ConceptoB.Id, 3, 3, 1, false, null)
+                });
+                context.Database.ExecuteSqlInterpolated(
+                    $"UPDATE ConceptosPresupuesto SET PadreId = {scenario.ConceptoB.Id} WHERE Id = {conceptId}");
+            }
+
+            var result = BudgetPersistenceService.ExecuteReorderCommand(
+                new ProjectDbContextFactory(), dbPath, command);
+            Assert.AreEqual(BudgetOperationStatus.Conflict, result.Status);
+            Assert.IsNull(result.Confirmed);
+            using var verification = new SOPROContext(dbPath);
+            Assert.AreEqual(1, verification.ConceptosPresupuesto.Single(c => c.Id == conceptId).Orden);
+        }
+        finally
+        {
+            DeleteQuietly(dbPath);
+        }
     }
 
     [TestMethod]
@@ -384,10 +668,10 @@ public class BudgetReorderPersistenceTests
             escenario.ProyectoId,
             new[]
             {
-                new BudgetReorderTarget(escenario.Capitulo1.Id, 0, 0, 0, true),
-                new BudgetReorderTarget(escenario.ConceptoA.Id, 1, 1, 1, false),
-                new BudgetReorderTarget(escenario.ConceptoB.Id, 3, 2, 1, false),
-                new BudgetReorderTarget(escenario.Capitulo2.Id, 2, 3, 0, true),
+                new BudgetReorderTarget(escenario.Capitulo1.Id, 0, 0, 0, true, null),
+                new BudgetReorderTarget(escenario.ConceptoA.Id, 1, 1, 1, false, null),
+                new BudgetReorderTarget(escenario.ConceptoB.Id, 3, 2, 1, false, null),
+                new BudgetReorderTarget(escenario.Capitulo2.Id, 2, 3, 0, true, null),
             });
     }
 
