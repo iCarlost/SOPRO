@@ -76,7 +76,11 @@ internal sealed class CellSelectionBehavior
 
     private void OnPointerPressed(object? sender, PointerPressedEventArgs e)
     {
+        if (_grid.GetVisualDescendants().OfType<ComboBox>().Any(combo => combo.IsDropDownOpen))
+            return;
         if (!e.GetCurrentPoint(_grid).Properties.IsLeftButtonPressed)
+            return;
+        if (IsInteractiveEditorHit(e.GetPosition(_grid)))
             return;
         var cell = HitCell(e.GetPosition(_grid));
         if (!TryAddress(cell, out var address))
@@ -225,6 +229,8 @@ internal sealed class CellSelectionBehavior
     {
         if (_pointerDown
             || _grid.GetVisualDescendants().OfType<TextBox>().Any(editor => editor.IsFocused)
+            || _grid.GetVisualDescendants().OfType<ComboBox>()
+                .Any(editor => editor.IsFocused || editor.IsDropDownOpen)
             || _grid.SelectedItem is not { } row
             || _grid.CurrentColumn is not { } column)
             return;
@@ -242,6 +248,15 @@ internal sealed class CellSelectionBehavior
         var hit = _grid.InputHitTest(position) as Control;
         return hit?.GetVisualAncestors().OfType<DataGridCell>().FirstOrDefault()
             ?? hit as DataGridCell;
+    }
+
+    private bool IsInteractiveEditorHit(Avalonia.Point position)
+    {
+        var hit = _grid.InputHitTest(position) as Control;
+        return hit is not null
+            && hit.GetVisualAncestors().Prepend(hit).Any(control =>
+                control is ComboBox or ComboBoxItem or TextBox or Button or CheckBox
+                    or Avalonia.Controls.Primitives.ToggleButton);
     }
 
     private bool TryAddress(DataGridCell? cell, out CellAddress address)

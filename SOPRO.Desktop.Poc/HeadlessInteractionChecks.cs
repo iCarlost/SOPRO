@@ -20,9 +20,7 @@ namespace Sopro.DesktopPoc
     /// crea la ventana real de la PoC, abre la sesión con el flujo de la UI sobre
     /// un workspace temporal y conduce la selección/navegación con el pipeline de
     /// entrada de Avalonia. No es una prueba de la GUI del sistema operativo ni
-    /// sustituye la verificación manual; LA EDICIÓN INLINE DE CELDAS NO SE PUDO
-    /// EJERCITAR aquí (ver README: limitación de la API headless 11.3) y su
-    /// verificación manual queda pendiente.
+    /// sustituye la verificación manual.
     /// </summary>
     public static class HeadlessInteractionChecks
     {
@@ -1126,6 +1124,180 @@ namespace Sopro.DesktopPoc
                     : "FALLO: Mover arriba no restauró el orden esperado.";
             });
 
+            Step(ref passed, "4b. Tipo de agrupador: lista cerrada, stale conflict, recarga y totales", () =>
+            {
+                var rows = window.GridPresupuesto.ItemsSource!.Cast<PocBudgetRow>().ToArray();
+                var aggregator = rows.FirstOrDefault(row => row.Concepto.EsAgrupador);
+                var concept = rows.FirstOrDefault(row => !row.Concepto.EsAgrupador);
+                if (aggregator is null || concept is null)
+                    return "FALLO: fixture sin agrupador y concepto para validar conversión.";
+                window.GridPresupuesto.SelectedItem = aggregator;
+                var selectedId = aggregator.ConceptId;
+                var options = new[] { "Capitulo", "Subcapitulo", "Nivel 1", "Nivel 2", "Nivel 3" };
+                foreach (var type in options)
+                {
+                    var changed = controller.EditAggregatorType(aggregator, type);
+                    if (!changed.IsCommitted)
+                        return $"FALLO: no se confirmó {type}: {changed.Status} {changed.Message}";
+                    if (!window.RefrescarFilasPreservandoEstado())
+                        return "FALLO: no se pudo recargar un cambio de tipo confirmado.";
+                    aggregator = window.GridPresupuesto.ItemsSource!.Cast<PocBudgetRow>()
+                        .Single(row => row.ConceptId == aggregator.ConceptId);
+                    if (aggregator.Tipo != type)
+                        return $"FALLO: SQLite recargó {aggregator.Tipo}, se esperaba {type}.";
+                }
+
+                var noOp = controller.EditAggregatorType(aggregator, aggregator.Tipo);
+                if (!noOp.IsCommitted)
+                    return $"FALLO: el no-op no se confirmó: {noOp.Status}.";
+                var rejectedConversion = controller.EditAggregatorType(concept, "Nivel 1");
+                if (rejectedConversion.IsCommitted || rejectedConversion.Status != "Rejected")
+                    return "FALLO: se permitió convertir un concepto en agrupador.";
+
+                var projectId = controller.Session!.Project.Id;
+                var concurrentType = options.First(type => type != aggregator.Tipo);
+                var concurrent = BudgetPersistenceService.ExecuteTypeChangeCommand(
+                    new ProjectDbContextFactory(), controller.CopyPath!,
+                    new BudgetTypeChangeCommand(projectId, aggregator.ConceptId,
+                        BudgetConceptTypeBase.FromConcepto(aggregator.Concepto), concurrentType,
+                        string.Empty, string.Empty, string.Empty));
+                if (!concurrent.IsCommitted)
+                    return $"FALLO: cambio concurrente no confirmado: {concurrent.Status}.";
+                var stale = controller.EditAggregatorType(aggregator, options.First(type => type != concurrentType));
+                if (stale.IsCommitted || stale.Status != "Conflict")
+                    return $"FALLO: se esperaba conflicto stale, recibido {stale.Status}.";
+                if (!window.RefrescarFilasPreservandoEstado())
+                    return "FALLO: no se pudo recargar tras el conflicto.";
+                var visible = window.LeerTextoCeldaRenderizada(aggregator.ConceptId, "Tipo");
+                return visible == concurrentType && window.GridPresupuesto.SelectedItem is PocBudgetRow selected
+                    && selected.ConceptId == selectedId
+                    ? $"Cinco niveles, no-op, conversión rechazada y stale conflict verificados; UI/SQLite recargados ({visible}), selección preservada."
+                    : $"FALLO: celda renderizada={visible ?? "(sin render)"}; tipo persistido={concurrentType}.";
+            });
+
+            Step(ref passed, "4b-a. Combo Tipo: apertura y elección con clic izquierdo", () =>
+            {
+                var target = window.GridPresupuesto.ItemsSource!.Cast<PocBudgetRow>()
+                    .First(row => row.Concepto.EsAgrupador);
+                window.GridPresupuesto.SelectedItem = target;
+                window.GridPresupuesto.CurrentColumn = Column(window, "Tipo");
+                window.GridPresupuesto.Focus();
+                var editPoint = PointForCell(window, target, "Tipo");
+                window.MouseDown(editPoint, MouseButton.Left, RawInputModifiers.None);
+                window.MouseUp(editPoint, MouseButton.Left, RawInputModifiers.None);
+                window.MouseDown(editPoint, MouseButton.Left, RawInputModifiers.None);
+                window.MouseUp(editPoint, MouseButton.Left, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                var combo = window.GridPresupuesto.GetVisualDescendants().OfType<ComboBox>().FirstOrDefault();
+                if (combo is null)
+                    return "FALLO: el doble clic izquierdo no inició la edición de Tipo.";
+
+                var comboOrigin = OffsetToTopLevel(combo, window);
+                var arrowPoint = new Avalonia.Point(
+                    comboOrigin.X + combo.Bounds.Width - 8,
+                    comboOrigin.Y + combo.Bounds.Height / 2);
+                window.MouseDown(arrowPoint, MouseButton.Left, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                window.MouseUp(arrowPoint, MouseButton.Left, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                if (!combo.IsDropDownOpen)
+                    return $"FALLO: clic izquierdo en el editor no abrió el desplegable (focused={combo.IsFocused}).";
+
+                var targetIndex = combo.Items.Cast<string>().ToList().IndexOf("Nivel 1");
+                if (targetIndex < 0)
+                    return "FALLO: Nivel 1 no está en la lista cerrada.";
+                var item = combo.ItemContainerGenerator.ContainerFromIndex(targetIndex) as ComboBoxItem;
+                if (item is null)
+                    return "FALLO: popup no generó el contenedor de Nivel 1.";
+                var popupTopLevel = TopLevel.GetTopLevel(item);
+                if (popupTopLevel is null)
+                    return "FALLO: no se encontró TopLevel del popup.";
+                var itemPoint = item.TranslatePoint(
+                    new Avalonia.Point(item.Bounds.Width / 2, item.Bounds.Height / 2),
+                    popupTopLevel);
+                if (itemPoint is null)
+                    return "FALLO: popup no pudo traducir posición del item al TopLevel.";
+                var popupPoint = itemPoint.Value;
+                var mouseSelectionsBefore = window.SeleccionesTipoPorRaton;
+                popupTopLevel.MouseDown(popupPoint, MouseButton.Left, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                popupTopLevel.MouseUp(popupPoint, MouseButton.Left, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                if (combo.IsDropDownOpen || !Equals(combo.SelectedItem, "Nivel 1"))
+                    return $"FALLO: clic izquierdo en popup no seleccionó/cerró (abierto={combo.IsDropDownOpen}, "
+                        + $"selección={combo.SelectedItem ?? "(null)"}, item={item.Content}, "
+                        + $"bounds={item.Bounds}, point={popupPoint}, "
+                        + $"topLevel={popupTopLevel.GetType().Name}, enabled={item.IsEnabled}, visible={item.IsVisible}).";
+                if (window.SeleccionesTipoPorRaton != mouseSelectionsBefore + 1)
+                    return "FALLO: el evento de liberación izquierda no llegó al elemento del popup.";
+
+                var commitTarget = window.GridPresupuesto.ItemsSource!.Cast<PocBudgetRow>()
+                    .First(row => !row.Concepto.EsAgrupador);
+                var commitPoint = PointForCell(window, commitTarget, "Descripción");
+                window.MouseDown(commitPoint, MouseButton.Left, RawInputModifiers.None);
+                Dispatcher.UIThread.RunJobs();
+                window.MouseUp(commitPoint, MouseButton.Left, RawInputModifiers.None);
+                if (!EsperarHasta(() => !window.EdicionPresupuestoPendiente
+                        && controller.LoadRows().Any(row => row.ConceptId == target.ConceptId && row.Tipo == "Nivel 1")
+                        && window.LeerTextoCeldaRenderizada(target.ConceptId, "Tipo") == "Nivel 1",
+                    10_000))
+                    return "FALLO: la selección por ratón no se confirmó en SQLite y en la grilla.";
+                var rendered = window.LeerTextoCeldaRenderizada(target.ConceptId, "Tipo");
+                if (rendered != "Nivel 1")
+                    return $"FALLO: texto renderizado tras el commit: {rendered ?? "(sin render)"}";
+                window.BtnCerrar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!EsperarHasta(() => !controller.IsSessionOpen, 10_000))
+                    return "FALLO: no se cerró sesión antes de reabrir Tipo.";
+                window.BtnReabrir.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                if (!EsperarHasta(() => controller.IsSessionOpen
+                        && controller.LoadRows().Any(row => row.ConceptId == target.ConceptId && row.Tipo == "Nivel 1")
+                        && window.LeerTextoCeldaRenderizada(target.ConceptId, "Tipo") == "Nivel 1",
+                    10_000))
+                    return "FALLO: Tipo no sobrevivió la reapertura de la copia.";
+                var reopenedRender = window.LeerTextoCeldaRenderizada(target.ConceptId, "Tipo");
+                return reopenedRender == "Nivel 1"
+                    ? "Doble clic, flecha y opción se operaron con clic izquierdo; popup cerró, "
+                        + "SQLite, render y reapertura conservan Nivel 1."
+                    : $"FALLO: texto renderizado tras reabrir: {reopenedRender ?? "(sin render)"}";
+            });
+
+            Step(ref passed, "4c. Escritura diferida bloquea cierre y operaciones concurrentes", () =>
+            {
+                var first = 0;
+                var second = 0;
+                window.ProgramarEdicionPendienteParaPrueba(() => first++);
+                if (!window.EdicionPresupuestoPendiente || !controller.IsSessionOpen
+                    || window.GridPresupuesto.IsEnabled || window.BtnCerrar.IsEnabled)
+                    return "FALLO: la edición encolada no bloqueó grilla/cierre.";
+                window.Close();
+                window.ProgramarEdicionPendienteParaPrueba(() => second++);
+                if (!controller.IsSessionOpen || second != 0)
+                    return "FALLO: se cerró sesión o se permitió una operación concurrente mientras esperaba el dispatcher.";
+                Dispatcher.UIThread.RunJobs();
+                return first == 1 && second == 0 && !window.EdicionPresupuestoPendiente
+                    && controller.IsSessionOpen && window.GridPresupuesto.IsEnabled
+                    ? "La escritura pendiente retuvo la sesión, rechazó una segunda acción y se ejecutó una vez al drenar el dispatcher."
+                    : $"FALLO: primera={first}, segunda={second}, pendiente={window.EdicionPresupuestoPendiente}, sesión={controller.IsSessionOpen}.";
+            });
+
+            Step(ref passed, "4d. Resultado incierto y recarga fallida bloquean nuevas ediciones", () =>
+            {
+                var actions = 0;
+                var reconciled = window.ReconciliarCambioTipo(
+                    new PocEditResult(false, "OutcomeUnknown", "simulado para validar contención"),
+                    () => false);
+                if (reconciled || window.GridPresupuesto.IsEnabled || window.BtnAgregarConcepto.IsEnabled
+                    || !window.BtnCerrar.IsEnabled)
+                    return "FALLO: una recarga fallida no dejó la UI en modo seguro.";
+                window.ProgramarEdicionPendienteParaPrueba(() => actions++);
+                Dispatcher.UIThread.RunJobs();
+                if (actions != 0 || window.EdicionPresupuestoPendiente)
+                    return "FALLO: se aceptó una escritura posterior sin reconciliar.";
+                if (!window.RefrescarFilasPreservandoEstado() || !window.GridPresupuesto.IsEnabled)
+                    return "FALLO: la recarga de recuperación no rehabilitó la grilla.";
+                return "Resultado incierto + recarga fallida bloqueó acciones de escritura; recarga exitosa rehabilitó la UI.";
+            });
+
             Step(ref passed, "5. Cerrar sesión por la UI y limpiar la copia", () =>
             {
                 window.BtnCerrar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -1265,6 +1437,18 @@ namespace Sopro.DesktopPoc
                 current = current.GetVisualParent();
             }
             return offset;
+        }
+
+        private static Avalonia.Point OffsetToTopLevel(Control control, TopLevel topLevel)
+        {
+            var offset = new Avalonia.Point();
+            Visual? current = control;
+            while (current is not null && current != topLevel)
+            {
+                offset += current.Bounds.Position;
+                current = current.GetVisualParent();
+            }
+            return current == topLevel ? offset : new Avalonia.Point(double.NaN, double.NaN);
         }
 
         private static bool EsperarHasta(Func<bool> condicion, int timeoutMilisegundos)

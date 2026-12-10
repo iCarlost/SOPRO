@@ -52,6 +52,7 @@ public static class RowReorderUiProbe
             CheckDiscontinuousSelectionDegradesToOrigin(window, controller);
             CheckDiscontinuousAggregatorSelection(window, controller);
             CheckStaleConflictRefreshesWindow(window, controller);
+            TypeChangeScenarioProbe.RunCase(workspace);
 
             if (PocProjectController.HashFileSha256(fixture) != fixtureHash)
                 throw new InvalidOperationException("El fixture original cambió.");

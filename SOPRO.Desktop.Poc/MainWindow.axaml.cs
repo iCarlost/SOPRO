@@ -36,10 +36,13 @@ namespace Sopro.DesktopPoc
         private bool _orderReconciliationRequired;
         private bool _rowReorderInFlight;
         private bool _rowOrderReconciliationRequired;
+        private bool _typeReconciliationRequired;
+        private bool _budgetEditDispatchPending;
         private bool _closing;
         private int _sessionGeneration;
         private bool _editando;
         private bool _altaConceptoEnCurso;
+        private int _typeOptionMouseSelectionCount;
 
         internal static bool DebeCancelarCierre(bool escrituraPresupuestoEnCurso)
             => escrituraPresupuestoEnCurso;
@@ -96,7 +99,8 @@ namespace Sopro.DesktopPoc
         protected override void OnClosing(WindowClosingEventArgs e)
         {
             if (DebeCancelarCierre(
-                    _altaConceptoEnCurso || _orderWriteInFlight || _orderCommitScheduled || _rowReorderInFlight))
+                    _budgetEditDispatchPending || _altaConceptoEnCurso || _orderWriteInFlight
+                    || _orderCommitScheduled || _rowReorderInFlight))
             {
                 e.Cancel = true;
                 Log("No se puede cerrar mientras hay una escritura del presupuesto o de sus columnas en curso. Espera a que termine.");
@@ -155,18 +159,24 @@ namespace Sopro.DesktopPoc
             BtnPreparar.IsEnabled = !preparando && !_controller.IsSessionOpen;
             BtnElegirOrigen.IsEnabled = !preparando && !_controller.IsSessionOpen;
             BtnCerrar.IsEnabled = !preparando && _controller.IsSessionOpen
+                && !_budgetEditDispatchPending && !_altaConceptoEnCurso
                 && !_orderWriteInFlight && !_orderCommitScheduled && !_rowReorderInFlight;
             BtnReabrir.IsEnabled = !preparando && !_controller.IsSessionOpen && _controller.CopyPath is not null;
             BtnVerificarBloqueo.IsEnabled = !preparando && _controller.IsSessionOpen;
-            BtnAgregarConcepto.IsEnabled = !preparando && _controller.IsSessionOpen && !_rowReorderInFlight;
+            BtnAgregarConcepto.IsEnabled = !preparando && _controller.IsSessionOpen
+                && !_rowReorderInFlight && !_typeReconciliationRequired;
             BtnMoverFilaArriba.IsEnabled = !preparando && _controller.IsSessionOpen
                 && !_rowReorderInFlight && !_rowOrderReconciliationRequired
+                && !_typeReconciliationRequired
                 && _rowSelection.SelectedIds.Count > 0;
             BtnMoverFilaAbajo.IsEnabled = BtnMoverFilaArriba.IsEnabled;
-            BtnElegirApu.IsEnabled = !preparando && _controller.IsSessionOpen && !_rowReorderInFlight;
-            BtnConsultarApu.IsEnabled = !preparando && _controller.IsSessionOpen && !_rowReorderInFlight;
+            BtnElegirApu.IsEnabled = !preparando && _controller.IsSessionOpen
+                && !_rowReorderInFlight && !_typeReconciliationRequired;
+            BtnConsultarApu.IsEnabled = !preparando && _controller.IsSessionOpen
+                && !_rowReorderInFlight && !_typeReconciliationRequired;
             // Sin sesión abierta la grilla no admite edición: nada que guardar.
-            GridPresupuesto.IsEnabled = !preparando && _controller.IsSessionOpen;
+            GridPresupuesto.IsEnabled = !preparando && _controller.IsSessionOpen
+                && !_typeReconciliationRequired && !_budgetEditDispatchPending && !_altaConceptoEnCurso;
         }
 
         private async void OnElegirOrigen(object? sender, RoutedEventArgs e)
@@ -254,7 +264,8 @@ namespace Sopro.DesktopPoc
 
         private void OnCerrarSesion(object? sender, RoutedEventArgs e)
         {
-            if (_orderWriteInFlight || _orderCommitScheduled || _rowReorderInFlight)
+            if (_budgetEditDispatchPending || _altaConceptoEnCurso
+                || _orderWriteInFlight || _orderCommitScheduled || _rowReorderInFlight)
             {
                 Log("Espera a que termine la escritura del presupuesto antes de cerrar la sesión.");
                 return;
@@ -286,6 +297,7 @@ namespace Sopro.DesktopPoc
             {
                 var snapshot = await Task.Run(() => _controller.ReopenCopy());
                 _sessionGeneration++;
+                _typeReconciliationRequired = false;
                 Log($"Copia reabierta: \"{snapshot.ProjectName}\".");
                 MostrarSnapshot(snapshot);
                 CargarColumnas();
@@ -525,7 +537,7 @@ namespace Sopro.DesktopPoc
                     var identity = sourceId > 0
                         ? "column-id:" + sourceId.ToString(System.Globalization.CultureInfo.InvariantCulture)
                         : "column-name:" + internalName;
-                    var supportedEdit = internalName is "Clave" or "Descripcion" or "Unidad" or "Cantidad";
+                    var supportedEdit = internalName is "Clave" or "Descripcion" or "Unidad" or "Cantidad" or "Tipo";
                     var column = new DataGridTemplateColumn
                     {
                         Header = new PocGridHeader(definition.HeaderText, identity),
@@ -545,7 +557,24 @@ namespace Sopro.DesktopPoc
                                 text.TextAlignment = Avalonia.Media.TextAlignment.Center;
                             return text;
                         }, supportsRecycling: true),
-                        CellEditingTemplate = supportedEdit && !definition.IsReadOnly
+                        CellEditingTemplate = internalName == "Tipo" && !definition.IsReadOnly
+                            ? new FuncDataTemplate<PocBudgetRow>((row, _) =>
+                            {
+                                var editor = new ComboBox
+                                {
+                                    ItemsSource = new[] { "Capitulo", "Subcapitulo", "Nivel 1", "Nivel 2", "Nivel 3" },
+                                    SelectedItem = row.Tipo,
+                                    MinHeight = 28
+                                };
+                                editor.SelectionChanged += (_, _) => OnTypeEditorSelectionChanged(row, editor);
+                                editor.ContainerPrepared += (_, e) =>
+                                {
+                                    if (e.Container is ComboBoxItem item)
+                                        PrepararOpcionTipoParaRaton(editor, item);
+                                };
+                                return editor;
+                            }, supportsRecycling: true)
+                            : supportedEdit && !definition.IsReadOnly
                             ? new FuncDataTemplate<PocBudgetRow>((row, _) =>
                             {
                                 var editor = new TextBox
@@ -787,6 +816,10 @@ namespace Sopro.DesktopPoc
 
         internal bool OrdenColumnasOcupado => _orderCommitScheduled || _orderWriteInFlight;
         internal bool ReordenamientoFilasOcupado => _rowReorderInFlight;
+        internal bool EdicionPresupuestoPendiente => _budgetEditDispatchPending;
+        internal int SeleccionesTipoPorRaton => _typeOptionMouseSelectionCount;
+        internal void ProgramarEdicionPendienteParaPrueba(Action edit)
+            => _ = ProgramarEdicionPresupuesto(edit);
         internal IReadOnlyCollection<int> FilasSeleccionadas => _rowSelection.SelectedIds;
         internal string CopiarSeleccionDeCeldasParaPrueba() => _cellSelection.CopyTsv();
         internal string? LeerTextoCeldaRenderizada(int conceptId, string internalName)
@@ -1081,6 +1114,8 @@ namespace Sopro.DesktopPoc
                     GridPresupuesto.SelectedIndex = indice;
                 }
             }
+            _typeReconciliationRequired = false;
+            EstablecerEstado(preparando: false);
             return true;
         }
         private void OnCellEditEnding(object? sender, DataGridCellEditEndingEventArgs e)
@@ -1093,10 +1128,24 @@ namespace Sopro.DesktopPoc
 
             // Enrutado por encabezado: DisplayIndex puede cambiar por reordenamiento.
             var internalName = InternalName(e.Column);
-            if (e.EditingElement is not TextBox editor)
+            if (internalName == "Tipo")
             {
+                if (e.EditingElement is ComboBox typeEditor
+                    && typeEditor.SelectedItem is string proposedType
+                    && fila.Concepto.EsAgrupador)
+                {
+                    ProgramarEdicionPresupuesto(() => AplicarCambioTipoAgrupador(fila, proposedType));
+                }
+                else
+                {
+                    Log("El tipo solo se puede cambiar entre agrupadores; los conceptos no se convierten.");
+                    Dispatcher.UIThread.Post(() => RefrescarFilasPreservandoEstado(), DispatcherPriority.Background);
+                }
                 return;
             }
+
+            if (e.EditingElement is not TextBox editor)
+                return;
 
             if (internalName == "Cantidad")
             {
@@ -1121,7 +1170,7 @@ namespace Sopro.DesktopPoc
                 // agenda con prioridad Background para que el DataGrid termine su
                 // pipeline de commit antes de reconstruir el ItemsSource.
                 var textoCantidad = editor.Text.Trim();
-                Dispatcher.UIThread.Post(() => AplicarEdicionCantidad(fila, cantidad, textoCantidad), DispatcherPriority.Background);
+                ProgramarEdicionPresupuesto(() => AplicarEdicionCantidad(fila, cantidad, textoCantidad));
             }
             else if (internalName == "Unidad")
             {
@@ -1141,7 +1190,8 @@ namespace Sopro.DesktopPoc
                 }
 
                 var textoUnidad = editor.Text;
-                Dispatcher.UIThread.Post(() => AplicarEdicionTexto(fila, BudgetTextEditField.Unidad, textoUnidad, "Unidad"), DispatcherPriority.Background);
+                ProgramarEdicionPresupuesto(
+                    () => AplicarEdicionTexto(fila, BudgetTextEditField.Unidad, textoUnidad, "Unidad"));
             }
             else if (internalName == "Descripcion")
             {
@@ -1154,13 +1204,136 @@ namespace Sopro.DesktopPoc
                 }
 
                 var textoDescripcion = editor.Text;
-                Dispatcher.UIThread.Post(() => AplicarEdicionTexto(fila, BudgetTextEditField.Descripcion, textoDescripcion, "Descripción"), DispatcherPriority.Background);
+                ProgramarEdicionPresupuesto(
+                    () => AplicarEdicionTexto(fila, BudgetTextEditField.Descripcion, textoDescripcion, "Descripción"));
             }
             else if (internalName == "Clave")
             {
                 var clavePropuesta = editor.Text.Trim();
-                Dispatcher.UIThread.Post(() => AplicarAsignacionClave(fila, clavePropuesta), DispatcherPriority.Background);
+                ProgramarEdicionPresupuesto(() => AplicarAsignacionClave(fila, clavePropuesta));
             }
+        }
+
+        private bool ProgramarEdicionPresupuesto(Action edit)
+        {
+            ArgumentNullException.ThrowIfNull(edit);
+            if (_budgetEditDispatchPending || _altaConceptoEnCurso
+                || _typeReconciliationRequired || !_controller.IsSessionOpen)
+            {
+                Log("La edición no se inició porque ya hay otra operación o falta reconciliar la grilla.");
+                return false;
+            }
+
+            _budgetEditDispatchPending = true;
+            var generation = _sessionGeneration;
+            EstablecerEstado(preparando: true);
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (generation != _sessionGeneration || !_controller.IsSessionOpen || _closing)
+                {
+                    _budgetEditDispatchPending = false;
+                    if (!_closing)
+                        EstablecerEstado(preparando: false);
+                    return;
+                }
+
+                _budgetEditDispatchPending = false;
+                EstablecerEstado(preparando: false);
+                try
+                {
+                    edit();
+                }
+                catch (Exception ex)
+                {
+                    Log($"No se pudo ejecutar la edición pendiente: {ex.Message}. Se recargará; no se reintentará.");
+                    if (!RefrescarFilasPreservandoEstado())
+                    {
+                        _typeReconciliationRequired = true;
+                        GridPresupuesto.IsEnabled = false;
+                        EstablecerEstado(preparando: false);
+                    }
+                }
+            }, DispatcherPriority.Background);
+            return true;
+        }
+
+        private async void AplicarCambioTipoAgrupador(PocBudgetRow fila, string tipo)
+        {
+            if (_altaConceptoEnCurso || !_controller.IsSessionOpen)
+                return;
+            _altaConceptoEnCurso = true;
+            EstablecerEstado(preparando: true);
+            var generation = _sessionGeneration;
+            try
+            {
+                var result = await Task.Run(() => _controller.EditAggregatorType(fila, tipo));
+                if (generation != _sessionGeneration || !_controller.IsSessionOpen)
+                    return;
+                if (!ReconciliarCambioTipo(result))
+                    return;
+            }
+            catch (Exception ex)
+            {
+                Log($"Resultado incierto al cambiar el tipo: {ex.Message}. Se recargará; no se reintentará.");
+                if (generation == _sessionGeneration && _controller.IsSessionOpen)
+                    ReconciliarCambioTipo(new PocEditResult(false, "OutcomeUnknown", ex.Message));
+            }
+            finally
+            {
+                _altaConceptoEnCurso = false;
+                EstablecerEstado(preparando: false);
+            }
+        }
+
+        private void OnTypeEditorSelectionChanged(PocBudgetRow row, ComboBox editor)
+        {
+            if (editor.SelectedItem is not string selectedType
+                || selectedType == row.Tipo || !_controller.IsSessionOpen)
+                return;
+            ProgramarEdicionPresupuesto(() =>
+            {
+                GridPresupuesto.CancelEdit();
+                Log($"Aplicando tipo seleccionado: {selectedType}.");
+                AplicarCambioTipoAgrupador(row, selectedType);
+            });
+        }
+
+        private void PrepararOpcionTipoParaRaton(ComboBox editor, ComboBoxItem item)
+        {
+            if (item.Tag is true)
+                return;
+            item.Tag = true;
+            item.PointerReleased += (_, e) =>
+            {
+                if (e.InitialPressMouseButton == MouseButton.Left
+                    && item.Content is string selectedType
+                    && editor.IsDropDownOpen)
+                {
+                    _typeOptionMouseSelectionCount++;
+                    editor.SelectedItem = selectedType;
+                    editor.IsDropDownOpen = false;
+                }
+            };
+        }
+
+        internal bool ReconciliarCambioTipo(PocEditResult result, Func<bool>? refresh = null)
+        {
+            ArgumentNullException.ThrowIfNull(result);
+            if (!(refresh?.Invoke() ?? RefrescarFilasPreservandoEstado()))
+            {
+                _typeReconciliationRequired = true;
+                GridPresupuesto.IsEnabled = false;
+                Log("No se pudo reconciliar el resultado del cambio de tipo. La grilla queda bloqueada "
+                    + "hasta completar una recarga; no se reintentó.");
+                EstablecerEstado(preparando: false);
+                return false;
+            }
+
+            Log(result.IsCommitted
+                ? "Tipo de agrupador confirmado. Se recargaron jerarquía e importes."
+                : $"Cambio de tipo no confirmado ({result.Status}): {result.Message}. "
+                    + "Se recargó el presupuesto; no se reintentó.");
+            return true;
         }
 
         private async void AplicarAsignacionClave(
@@ -1223,6 +1396,20 @@ namespace Sopro.DesktopPoc
         /// </summary>
         private void OnBeginningEdit(object? sender, DataGridBeginningEditEventArgs e)
         {
+            if (_typeReconciliationRequired)
+            {
+                e.Cancel = true;
+                Log("La grilla está bloqueada porque no se pudo confirmar su estado. Cierra y reabre la copia.");
+                return;
+            }
+            if (InternalName(e.Column) == "Tipo"
+                && e.Row.DataContext is PocBudgetRow row
+                && !row.Concepto.EsAgrupador)
+            {
+                e.Cancel = true;
+                Log("El tipo solo se puede cambiar entre agrupadores; los conceptos no se convierten.");
+                return;
+            }
             if (e.EditingEventArgs is PointerPressedEventArgs puntero &&
                 puntero.ClickCount == 1)
             {

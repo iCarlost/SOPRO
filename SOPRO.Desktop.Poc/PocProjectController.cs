@@ -1082,6 +1082,45 @@ namespace Sopro.DesktopPoc
             return new PocEditResult(result.IsCommitted, result.Status.ToString(), result.Message ?? string.Empty);
         }
 
+        public PocEditResult EditAggregatorType(PocBudgetRow row, string proposedType)
+        {
+            ArgumentNullException.ThrowIfNull(row);
+            if (Session is null)
+                throw new InvalidOperationException("No hay sesión abierta.");
+            var allowedTypes = new HashSet<string>(StringComparer.Ordinal)
+                { "Capitulo", "Subcapitulo", "Nivel 1", "Nivel 2", "Nivel 3" };
+            if (!allowedTypes.Contains(proposedType))
+                return new PocEditResult(false, "Rejected", "Selecciona un tipo de agrupador válido.");
+            if (!row.Concepto.EsAgrupador || row.Tipo == "Concepto")
+                return new PocEditResult(false, "Rejected",
+                    "El tipo solo se puede cambiar entre agrupadores; los conceptos no se convierten.");
+            var session = Session;
+            var projectId = session.Project.Id;
+            var command = new BudgetTypeChangeCommand(
+                projectId,
+                row.ConceptId,
+                BudgetConceptTypeBase.FromConcepto(row.Concepto),
+                proposedType,
+                string.Empty,
+                string.Empty,
+                string.Empty);
+            try
+            {
+                var result = BudgetPersistenceService.ExecuteTypeChangeCommand(
+                    _dbContextFactory, session.DatabasePath!, command);
+                if (!ReferenceEquals(Session, session) || Session.Project.Id != projectId)
+                    return new PocEditResult(false, "Conflict",
+                        "La sesión cambió durante la operación; recarga el presupuesto.");
+                return new PocEditResult(result.IsCommitted, result.Status.ToString(),
+                    result.Message ?? result.Diagnostic ?? string.Empty,
+                    result.IsCommitted ? result.Confirmed?.Concept.ConceptId : null);
+            }
+            catch (Exception ex)
+            {
+                return new PocEditResult(false, "OutcomeUnknown", ex.Message);
+            }
+        }
+
         public PocEditResult PasteTextColumn(
             IReadOnlyList<PocBudgetRow> rows,
             int startRowIndex,

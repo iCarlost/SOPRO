@@ -100,11 +100,64 @@ internal static class RowReorderPlanBuilder
             && BudgetHierarchyService.FindParentIndex(hierarchy, neighbor) == parent)
             neighborBlock = BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, neighbor);
 
-        if (neighbor < 0 || neighbor >= rows.Count || neighborBlock is null)
+        if (neighborBlock is { Count: > 0 })
+        {
+            int siblingDropIndex = up ? neighborBlock[0] : neighborBlock[^1];
+            return Build(rows, selectedIndexes, originIndex, siblingDropIndex, projectId);
+        }
+
+        if (parent < 0)
             return null;
-        if (neighborBlock.Count == 0)
+
+        int dropIndex;
+        if (up)
+        {
+            // Moving before the parent is the only safe upward boundary: moving
+            // across a preceding sibling would still leave this row nested.
+            dropIndex = parent;
+        }
+        else
+        {
+            // To leave downward, cross the first row that terminates the parent's
+            // hierarchy block, including that row's complete descendant block.
+            var parentBlock = BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, parent);
+            if (parentBlock.Count == 0)
+                return null;
+
+            int delimiter = parentBlock[^1] + 1;
+            while (delimiter < hierarchy.Length && !hierarchy[delimiter].HasContent)
+                delimiter++;
+            if (delimiter >= hierarchy.Length)
+                return null;
+
+            var delimiterBlock = BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, delimiter);
+            if (delimiterBlock.Count == 0)
+                return null;
+            dropIndex = delimiterBlock[^1];
+        }
+
+        var boundaryPlan = Build(rows, selectedIndexes, originIndex, dropIndex, projectId);
+        if (boundaryPlan.Command is null)
             return null;
-        int dropIndex = up ? neighborBlock[0] : neighborBlock[^1];
-        return Build(rows, selectedIndexes, originIndex, dropIndex, projectId);
+
+        var resultingRows = boundaryPlan.ResultingConceptIds
+            .Select(id => rows.Single(row => row.ConceptId == id))
+            .ToArray();
+        var resultingHierarchy = resultingRows.Select((row, index) => new BudgetHierarchyRow
+        {
+            RowIndex = index,
+            Tipo = row.Tipo,
+            IsConcept = !row.Concepto.EsAgrupador,
+            HasContent = row.ConceptId > 0
+        }).ToArray();
+        int movedIndex = Array.IndexOf(boundaryPlan.ResultingConceptIds.ToArray(), rows[block.FirstRow].ConceptId);
+        int resultingParent = BudgetHierarchyService.FindParentIndex(resultingHierarchy, movedIndex);
+        while (resultingParent >= 0)
+        {
+            if (resultingRows[resultingParent].ConceptId == rows[parent].ConceptId)
+                return null;
+            resultingParent = BudgetHierarchyService.FindParentIndex(resultingHierarchy, resultingParent);
+        }
+        return boundaryPlan;
     }
 }
