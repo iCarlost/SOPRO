@@ -47,6 +47,11 @@ public static class RowReorderUiProbe
                 throw new InvalidOperationException("La ventana no abrió la copia temporal en modo headless.");
 
             ReproduceConceptOneRepeatedMoves(window, controller);
+            CheckRowSelectorClickAndDragCancellation(window);
+            DragConceptBetweenRows(window, controller);
+            DragAggregatorAroundSiblingAndReopen(window, controller);
+            CheckDragSelectionShapes(window, controller);
+            DragBlockAfterLastVisibleBudgetRow(window, controller);
             MoveContiguousAggregatorBlockAndReopen(window, controller);
             CheckBoundaries(window, controller);
             CheckDiscontinuousSelectionDegradesToOrigin(window, controller);
@@ -80,6 +85,415 @@ public static class RowReorderUiProbe
                 try { Directory.Delete(workspace, recursive: true); } catch { }
             }
         }
+    }
+
+    private static void CheckRowSelectorClickAndDragCancellation(MainWindow window)
+    {
+        var rows = CurrentRows(window);
+        var before = rows.Select(row => row.ConceptId).ToArray();
+        var writes = window.RowReorderExecutionCountForProbe;
+
+        ClickSelector(window, rows[0], RawInputModifiers.None);
+        if (!window.FilasSeleccionadas.ToHashSet().SetEquals([rows[0].ConceptId]))
+            throw new InvalidOperationException("El clic simple en Fila no seleccionó solo el origen.");
+        ClickSelector(window, rows[Math.Min(1, rows.Length - 1)], RawInputModifiers.Shift);
+        if (window.FilasSeleccionadas.Count < 2)
+            throw new InvalidOperationException("Shift+clic en Fila no amplió la selección.");
+        ClickSelector(window, rows[Math.Min(3, rows.Length - 1)], RawInputModifiers.Control);
+        if (!window.FilasSeleccionadas.Contains(rows[Math.Min(3, rows.Length - 1)].ConceptId))
+            throw new InvalidOperationException("Ctrl+clic en Fila no alternó el elemento.");
+        if (window.RowReorderExecutionCountForProbe != writes)
+            throw new InvalidOperationException("Un clic/modificador sin arrastre escribió el orden.");
+
+        var source = rows[2];
+        var target = rows[3];
+        var start = PointForCell(window, source, "Fila");
+        var targetPoint = PointForCell(window, target, "Fila");
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(new Point(targetPoint.X, targetPoint.Y + 8), RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+        window.GridPresupuesto.Focus();
+        window.KeyPress(Key.Escape, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        window.MouseUp(new Point(targetPoint.X, targetPoint.Y + 8), MouseButton.Left, RawInputModifiers.None);
+        if (!CurrentRows(window).Select(row => row.ConceptId).SequenceEqual(before)
+            || window.RowReorderExecutionCountForProbe != writes
+            || window.RowDragIndicatorVisibleForProbe)
+            throw new InvalidOperationException("Escape no canceló el arrastre sin escribir.");
+
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(new Point(targetPoint.X, targetPoint.Y + 8), RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+        window.LoseRowDragCaptureForProbe();
+        Dispatcher.UIThread.RunJobs();
+        window.MouseUp(new Point(targetPoint.X, targetPoint.Y + 8), MouseButton.Left, RawInputModifiers.None);
+        if (!CurrentRows(window).Select(row => row.ConceptId).SequenceEqual(before)
+            || window.RowReorderExecutionCountForProbe != writes
+            || window.RowDragIndicatorVisibleForProbe)
+            throw new InvalidOperationException($"La pérdida de captura no canceló el arrastre sin escribir "
+                + $"(orden={CurrentRows(window).Select(row => row.ConceptId).SequenceEqual(before)}, "
+                + $"escrituras={window.RowReorderExecutionCountForProbe - writes}, "
+                + $"indicador={window.RowDragIndicatorVisibleForProbe}).");
+
+        window.MarkRowOrderReconciliationRequiredForProbe();
+        start = PointForCell(window, rows[0], "Fila");
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(new Point(start.X, start.Y + 8), RawInputModifiers.LeftMouseButton);
+        window.MouseUp(new Point(start.X, start.Y + 8), MouseButton.Left, RawInputModifiers.None);
+        if (window.RowReorderExecutionCountForProbe != writes
+            || !((IEnumerable<string>)window.ListLog.ItemsSource!).Any(message =>
+                message.Contains("requiere reconciliación", StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("El gesto no se bloqueó ni explicó la reconciliación requerida.");
+        window.ClearRowOrderReconciliationRequiredForProbe();
+        Console.WriteLine("[ OK ] Clic, Shift/Ctrl, Escape, pérdida de captura y reconciliación no iniciaron escrituras.");
+    }
+
+    private static void ClickSelector(MainWindow window, PocBudgetRow row, RawInputModifiers modifiers)
+    {
+        var point = PointForCell(window, row, "Fila");
+        window.MouseDown(point, MouseButton.Left, modifiers);
+        window.MouseUp(point, MouseButton.Left, modifiers);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void DragConceptBetweenRows(MainWindow window, PocProjectController controller)
+    {
+        window.GridPresupuesto.RowHeight = 48;
+        window.GridPresupuesto.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        var rows = CurrentRows(window);
+        var originIndex = Enumerable.Range(0, rows.Length - 1)
+            .First(index => !rows[index].Concepto.EsAgrupador
+                && !rows[index + 1].Concepto.EsAgrupador);
+        var origin = rows[originIndex];
+        var target = rows[originIndex + 1];
+        var visualOrigin = window.GridPresupuesto.GetVisualDescendants().OfType<DataGridRow>()
+            .Single(row => row.DataContext is PocBudgetRow item && item.ConceptId == origin.ConceptId);
+        if (Math.Abs(visualOrigin.Bounds.Height - 49) > 0.5)
+            throw new InvalidOperationException($"La prueba no consiguió una altura visual variable equivalente a 48 px (real={visualOrigin.Bounds.Height}).");
+        var before = rows.Select(row => row.ConceptId).ToArray();
+        var plan = RowReorderPlanBuilder.Build(rows, [originIndex], originIndex,
+            originIndex + 1, controller.Session!.Project.Id);
+        if (plan.Command is null)
+            throw new InvalidOperationException("No se pudo preparar el movimiento de prueba.");
+
+        var start = PointForCell(window, origin, "Fila");
+        var targetCenter = PointForCell(window, target, "Fila");
+        var end = new Avalonia.Point(targetCenter.X, targetCenter.Y + 8);
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+        if (!window.RowDragIndicatorVisibleForProbe || !window.RowDragLabelVisibleForProbe)
+            throw new InvalidOperationException("El arrastre no mostró un indicador visible antes/después.");
+        var writeGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        window.RowReorderBeforePersistForProbe = () => writeGate.Task;
+        window.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+        if (!window.ReordenamientoFilasOcupado || window.GridPresupuesto.IsEnabled
+            || !MainWindow.DebeCancelarCierre(window.ReordenamientoFilasOcupado))
+            throw new InvalidOperationException($"El guardado del arrastre no bloqueó la grilla/cierre "
+                + $"(busy={window.ReordenamientoFilasOcupado}, enabled={window.GridPresupuesto.IsEnabled}, "
+                + $"writes={window.RowReorderExecutionCountForProbe}, gate={window.RowReorderBeforePersistForProbe is not null}).");
+        window.Close();
+        if (!controller.IsSessionOpen)
+            throw new InvalidOperationException("Se cerró la sesión durante la escritura de reordenamiento.");
+        writeGate.SetResult();
+        window.RowReorderBeforePersistForProbe = null;
+        WaitForRowWrite(window);
+        AssertOrder(CurrentRows(window), plan.ResultingConceptIds, "arrastre de concepto");
+        if (CurrentRows(window).Select(row => row.ConceptId).SequenceEqual(before))
+            throw new InvalidOperationException("El arrastre no cambió el orden.");
+        CheckTotals(controller);
+
+        var reversed = CurrentRows(window);
+        var movedIndex = Array.FindIndex(reversed, row => row.ConceptId == origin.ConceptId);
+        var restorePlan = RowReorderPlanBuilder.Build(reversed, [movedIndex], movedIndex,
+            movedIndex - 1, controller.Session!.Project.Id);
+        if (restorePlan.Command is not null)
+        {
+            window.SeleccionarFilaCompleta(origin.ConceptId, extender: false, alternar: false);
+            var moveStart = PointForCell(window, origin, "Fila");
+            var previous = reversed[movedIndex - 1];
+            var moveEnd = PointForCell(window, previous, "Fila");
+            window.MouseDown(moveStart, MouseButton.Left, RawInputModifiers.None);
+            window.MouseMove(new Avalonia.Point(moveEnd.X, moveEnd.Y - 8), RawInputModifiers.LeftMouseButton);
+            window.MouseUp(new Avalonia.Point(moveEnd.X, moveEnd.Y - 8), MouseButton.Left, RawInputModifiers.None);
+            WaitForRowWrite(window);
+            AssertOrder(CurrentRows(window), before, "restauración tras arrastre");
+        }
+        Console.WriteLine("[ OK ] Arrastre real desde Fila: destino indicado antes/después, orden confirmado y totales conservados.");
+        window.GridPresupuesto.RowHeight = 32;
+        window.UpdateLayout();
+    }
+
+    private static void DragAggregatorAroundSiblingAndReopen(
+        MainWindow window, PocProjectController controller)
+    {
+        var rows = CurrentRows(window);
+        var hierarchy = BuildHierarchy(rows);
+        var parentMap = ParentMap(rows);
+        int sourceIndex = -1;
+        int targetIndex = -1;
+        IReadOnlyList<int> sourceBlock = [];
+        IReadOnlyList<int> targetBlock = [];
+
+        for (var i = 0; i < rows.Length && sourceIndex < 0; i++)
+        {
+            if (!rows[i].Concepto.EsAgrupador)
+                continue;
+            var candidateSource = BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, i);
+            if (candidateSource.Count < 2)
+                continue;
+            var sourceParent = BudgetHierarchyService.FindParentIndex(hierarchy, i);
+            for (var j = candidateSource[^1] + 1; j < rows.Length; j++)
+            {
+                if (!rows[j].Concepto.EsAgrupador
+                    || BudgetHierarchyService.FindParentIndex(hierarchy, j) != sourceParent)
+                    continue;
+                var candidateTarget = BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, j);
+                if (candidateTarget.Count == 0)
+                    continue;
+                sourceIndex = i;
+                targetIndex = j;
+                sourceBlock = candidateSource;
+                targetBlock = candidateTarget;
+                break;
+            }
+        }
+
+        if (sourceIndex < 0)
+            throw new InvalidOperationException("Fixture sin dos agrupadores hermanos ordenados con bloque movible; no se pudo probar el destino antes/después.");
+
+        var totalsBefore = AggregatorAmountsById(rows);
+        var sourceId = rows[sourceIndex].ConceptId;
+        var targetId = rows[targetIndex].ConceptId;
+        var afterPlan = RowReorderPlanBuilder.Build(rows, [sourceIndex], sourceIndex,
+            targetBlock[^1], controller.Session!.Project.Id);
+        if (afterPlan.Command is null || !SameParents(parentMap, ParentMap(
+                afterPlan.ResultingConceptIds.Select(id => rows.Single(row => row.ConceptId == id)).ToArray())))
+            throw new InvalidOperationException("El plan posterior al agrupador hermano cambió padres o no fue válido.");
+
+        DragRowToPosition(window, rows[sourceIndex], rows[targetBlock[^1]], insertBefore: false);
+        WaitForRowWrite(window);
+        AssertCommittedVisualAndParents(window, controller, afterPlan.ResultingConceptIds, parentMap,
+            "arrastre después del agrupador hermano");
+        AssertBlockConsecutive(CurrentRows(window), sourceBlock.Select(index => rows[index].ConceptId).ToArray());
+        AssertBlockConsecutive(CurrentRows(window), targetBlock.Select(index => rows[index].ConceptId).ToArray());
+        if (!DictionaryEqual(totalsBefore, AggregatorAmountsById(controller.LoadRows()
+                .OrderBy(row => row.Concepto.Orden).ToArray())))
+            throw new InvalidOperationException("El arrastre posterior cambió los importes persistidos de agrupadores.");
+        CheckTotals(controller);
+
+        window.BtnCerrar.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!WaitUntil(() => !controller.IsSessionOpen, 15_000))
+            throw new InvalidOperationException("No cerró la sesión después del arrastre de agrupador.");
+        window.BtnReabrir.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!WaitUntil(() => controller.IsSessionOpen && window.GridPresupuesto.IsEnabled, 15_000))
+            throw new InvalidOperationException("No reabrió la copia tras el arrastre de agrupador.");
+        AssertCommittedVisualAndParents(window, controller, afterPlan.ResultingConceptIds, parentMap,
+            "reapertura del arrastre de agrupador");
+        if (!DictionaryEqual(totalsBefore, AggregatorAmountsById(CurrentRows(window))))
+            throw new InvalidOperationException("La reapertura no conservó los importes de los agrupadores.");
+        CheckTotals(controller);
+
+        var reopenedRows = CurrentRows(window);
+        var targetIndexNow = Array.FindIndex(reopenedRows, row => row.ConceptId == targetId);
+        var sourceIndexNow = Array.FindIndex(reopenedRows, row => row.ConceptId == sourceId);
+        var beforePlan = RowReorderPlanBuilder.Build(reopenedRows, [sourceIndexNow], sourceIndexNow,
+            targetIndexNow, controller.Session!.Project.Id);
+        if (beforePlan.Command is null
+            || !SameParents(parentMap, ParentMap(beforePlan.ResultingConceptIds
+                .Select(id => reopenedRows.Single(row => row.ConceptId == id)).ToArray())))
+            throw new InvalidOperationException("El plan anterior al agrupador hermano cambió padres o no fue válido.");
+
+        DragRowToPosition(window, reopenedRows[sourceIndexNow], reopenedRows[targetIndexNow],
+            insertBefore: true);
+        WaitForRowWrite(window);
+        AssertCommittedVisualAndParents(window, controller, beforePlan.ResultingConceptIds, parentMap,
+            "arrastre antes del agrupador hermano");
+        AssertBlockConsecutive(CurrentRows(window), sourceBlock.Select(index => rows[index].ConceptId).ToArray());
+        AssertBlockConsecutive(CurrentRows(window), targetBlock.Select(index => rows[index].ConceptId).ToArray());
+        if (!DictionaryEqual(totalsBefore, AggregatorAmountsById(controller.LoadRows()
+                .OrderBy(row => row.Concepto.Orden).ToArray())))
+            throw new InvalidOperationException("El arrastre anterior cambió los importes persistidos de agrupadores.");
+        CheckTotals(controller);
+        if (!ReadOrder(controller.CopyPath!).SequenceEqual(beforePlan.ResultingConceptIds))
+            throw new InvalidOperationException("SQLite no conservó el movimiento antes del agrupador destino.");
+        Console.WriteLine($"[ OK ] Arrastre de agrupador {sourceBlock.Count} filas antes/después de hermano {targetBlock.Count}: "
+            + "orden visual/SQLite, padres, bloque íntegro, totales y reapertura verificados.");
+    }
+
+    private static bool SameParents(
+        IReadOnlyDictionary<int, int> expected, IReadOnlyDictionary<int, int> actual)
+        => expected.Count == actual.Count
+            && expected.All(pair => actual.TryGetValue(pair.Key, out var parent) && parent == pair.Value);
+
+    private static void AssertCommittedVisualAndParents(
+        MainWindow window, PocProjectController controller, IReadOnlyList<int> expectedOrder,
+        IReadOnlyDictionary<int, int> expectedParents, string stage)
+    {
+        var rows = CurrentRows(window);
+        AssertOrder(rows, expectedOrder, stage);
+        if (!ReadOrder(controller.CopyPath!).SequenceEqual(expectedOrder)
+            || !SameParents(expectedParents, ParentMap(controller.LoadRows()
+                .OrderBy(row => row.Concepto.Orden).ToArray())))
+            throw new InvalidOperationException($"{stage}: orden/padres de SQLite no coinciden.");
+        AssertRenderedRowOrder(window, controller.CopyPath!, stage);
+    }
+
+    private static void DragRowToPosition(
+        MainWindow window, PocBudgetRow origin, PocBudgetRow target, bool insertBefore,
+        Action? afterRelease = null)
+    {
+        var start = PointForCell(window, origin, "Fila");
+        var targetCenter = PointForCell(window, target, "Fila");
+        var end = new Point(targetCenter.X, targetCenter.Y + (insertBefore ? -8 : 8));
+        window.MouseDown(start, MouseButton.Left, RawInputModifiers.None);
+        window.MouseMove(end, RawInputModifiers.LeftMouseButton);
+        Dispatcher.UIThread.RunJobs();
+        var expectedLabel = insertBefore ? "Insertar antes" : "Insertar después";
+        if (!window.RowDragIndicatorVisibleForProbe
+            || window.RowDragLabelTextForProbe != expectedLabel)
+            throw new InvalidOperationException($"El indicador de destino no mostró «{expectedLabel}».");
+        window.MouseUp(end, MouseButton.Left, RawInputModifiers.None);
+        afterRelease?.Invoke();
+    }
+
+    private static void CheckDragSelectionShapes(MainWindow window, PocProjectController controller)
+    {
+        var rows = CurrentRows(window);
+        var hierarchy = BuildHierarchy(rows);
+        var origin = -1;
+        var target = -1;
+        RowReorderPlanBuilder.Plan? plan = null;
+        int[] selected = [];
+        var insertBefore = false;
+        for (var i = 0; i + 1 < rows.Length && plan?.Command is null; i++)
+        {
+            var block = BudgetGridInteractionService.BuildRowDragBlock(i, [i, i + 1], hierarchy);
+            if (!block.IsValid || !block.IsMultiSelection)
+                continue;
+            for (var j = 0; j < rows.Length; j++)
+            {
+                var before = j < block.FirstRow;
+                var after = j > block.LastRow;
+                if (!before && !after)
+                    continue;
+                var candidate = RowReorderPlanBuilder.Build(rows, [i, i + 1], i, j,
+                    controller.Session!.Project.Id);
+                if (candidate.Command is null
+                    || !SameParents(ParentMap(rows), ParentMap(candidate.ResultingConceptIds
+                        .Select(id => rows.Single(row => row.ConceptId == id)).ToArray())))
+                    continue;
+                origin = i;
+                target = j;
+                insertBefore = before;
+                plan = candidate;
+                selected = [i, i + 1];
+                break;
+            }
+        }
+
+        if (plan?.Command is null)
+            throw new InvalidOperationException("El fixture no ofrece una selección completa contigua y un destino jerárquicamente seguro para arrastrarla.");
+        window.SeleccionarFilaCompleta(rows[selected[0]].ConceptId, extender: false, alternar: false);
+        window.SeleccionarFilaCompleta(rows[selected[1]].ConceptId, extender: true, alternar: false);
+        var sourceBlockIds = plan.Block.Rows.Select(index => rows[index].ConceptId).ToArray();
+        var expectedParents = ParentMap(rows);
+        DragRowToPosition(window, rows[origin], rows[target], insertBefore);
+        WaitForRowWrite(window);
+        AssertCommittedVisualAndParents(window, controller, plan.ResultingConceptIds, expectedParents,
+            "multi-selección contigua por arrastre");
+        AssertBlockConsecutive(CurrentRows(window), sourceBlockIds);
+
+        rows = CurrentRows(window);
+        hierarchy = BuildHierarchy(rows);
+        var originIndex = -1;
+        var otherIndex = -1;
+        for (var i = 1; i + 1 < rows.Length && originIndex < 0; i++)
+        {
+            if (rows[i].Concepto.EsAgrupador || rows[i + 1].Concepto.EsAgrupador)
+                continue;
+            for (var other = 0; other < rows.Length; other++)
+            {
+                if (Math.Abs(other - i) <= 1)
+                    continue;
+                var block = BudgetGridInteractionService.BuildRowDragBlock(i, [other, i], hierarchy);
+                var candidate = RowReorderPlanBuilder.Build(rows, [other, i], i, i + 1,
+                    controller.Session!.Project.Id);
+                if (block.OriginRow == i && !block.IsMultiSelection
+                    && candidate.Command is not null
+                    && SameParents(ParentMap(rows), ParentMap(candidate.ResultingConceptIds
+                        .Select(id => rows.Single(row => row.ConceptId == id)).ToArray())))
+                {
+                    originIndex = i;
+                    otherIndex = other;
+                    plan = candidate;
+                    break;
+                }
+            }
+        }
+        if (originIndex < 0 || plan?.Command is null)
+            throw new InvalidOperationException("El fixture no ofrece origen interior para selección discontinua por arrastre.");
+
+        var untouchedId = rows[otherIndex].ConceptId;
+        var beforeIds = rows.Select(row => row.ConceptId).ToArray();
+        expectedParents = ParentMap(rows);
+        window.SeleccionarFilaCompleta(untouchedId, extender: false, alternar: false);
+        window.SeleccionarFilaCompleta(rows[originIndex].ConceptId, extender: false, alternar: true);
+        DragRowToPosition(window, rows[originIndex], rows[originIndex + 1], insertBefore: false);
+        WaitForRowWrite(window);
+        var final = CurrentRows(window);
+        AssertCommittedVisualAndParents(window, controller, plan.ResultingConceptIds, expectedParents,
+            "selección discontinua por arrastre");
+        if (final.Single(row => row.ConceptId == untouchedId).Concepto.Orden
+            != beforeIds.ToList().IndexOf(untouchedId))
+            throw new InvalidOperationException("La selección discontinua arrastró la fila ajena al origen.");
+        Console.WriteLine("[ OK ] Arrastre multi-contiguo completo y selección discontinua degradada al origen; orden visual/SQLite y padres verificados.");
+    }
+
+    private static void DragBlockAfterLastVisibleBudgetRow(
+        MainWindow window, PocProjectController controller)
+    {
+        var rows = CurrentRows(window);
+        var hierarchy = BuildHierarchy(rows);
+        var parents = ParentMap(rows);
+        RowReorderPlanBuilder.Plan? plan = null;
+        var originIndex = -1;
+        for (var i = rows.Length - 2; i >= 0; i--)
+        {
+            var block = BudgetGridInteractionService.BuildRowDragBlock(i, [i], hierarchy);
+            if (!block.IsValid || block.LastRow >= rows.Length - 1)
+                continue;
+            var candidate = RowReorderPlanBuilder.Build(rows, [i], i, rows.Length - 1,
+                controller.Session!.Project.Id);
+            if (candidate.Command is null
+                || !SameParents(parents, ParentMap(candidate.ResultingConceptIds
+                    .Select(id => rows.Single(row => row.ConceptId == id)).ToArray())))
+                continue;
+            plan = candidate;
+            originIndex = i;
+            break;
+        }
+
+        if (plan?.Command is null)
+        {
+            Console.WriteLine("[ SKIP ] El fixture no permite poner un bloque después de la última fila sin cambiar padres.");
+            return;
+        }
+
+        window.GridPresupuesto.ScrollIntoView(rows[^1], window.GridPresupuesto.Columns.FirstOrDefault());
+        window.GridPresupuesto.UpdateLayout();
+        Dispatcher.UIThread.RunJobs();
+        DragRowToPosition(window, rows[originIndex], rows[^1], insertBefore: false);
+        WaitForRowWrite(window);
+        AssertCommittedVisualAndParents(window, controller, plan.ResultingConceptIds, parents,
+            "destino después de la última fila visible");
+        var ids = CurrentRows(window).Select(row => row.ConceptId).ToArray();
+        var sourceBlock = plan.Block.Rows.Select(index => rows[index].ConceptId).ToArray();
+        if (!ids.TakeLast(sourceBlock.Length).SequenceEqual(sourceBlock)
+            || !ReadOrder(controller.CopyPath!).TakeLast(sourceBlock.Length).SequenceEqual(sourceBlock))
+            throw new InvalidOperationException("Soltar bajo la última fila no dejó el bloque al final de SQLite/VM.");
+        Console.WriteLine("[ OK ] Destino final dentro del viewport: indicador después y bloque íntegro al final.");
     }
 
     private static void ReproduceConceptOneRepeatedMoves(
@@ -457,8 +871,11 @@ public static class RowReorderUiProbe
         }
         if (staleOrigin < 0)
             throw new InvalidOperationException("No hay una fila con un movimiento abajo disponible para simular stale.");
-        window.SeleccionarFilaCompleta(staleRows[staleOrigin].ConceptId, extender: false, alternar: false);
-        window.BtnMoverFilaAbajo.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var staleBlock = BudgetGridInteractionService.BuildRowDragBlock(staleOrigin, [staleOrigin], hierarchy);
+        var staleTargetIndex = staleBlock.LastRow + 1;
+        if (staleTargetIndex >= staleRows.Length)
+            throw new InvalidOperationException("No quedó una fila visible para simular el destino stale por arrastre.");
+        DragRowToPosition(window, staleRows[staleOrigin], staleRows[staleTargetIndex], insertBefore: false);
         WaitForRowWrite(window);
         AssertOrder(CurrentRows(window), externalOrder, "reconciliación después de stale");
         var loggedConflict = ((IEnumerable<string>)window.ListLog.ItemsSource!)
@@ -553,6 +970,10 @@ public static class RowReorderUiProbe
         => rows.Where(row => row.Concepto.EsAgrupador)
             .ToDictionary(row => row.ConceptId,
                 row => (row.Concepto.Orden, row.Concepto.ImporteTotal, row.Importe));
+
+    private static Dictionary<int, decimal> AggregatorAmountsById(IReadOnlyList<PocBudgetRow> rows)
+        => rows.Where(row => row.Concepto.EsAgrupador)
+            .ToDictionary(row => row.ConceptId, row => row.Concepto.ImporteTotal);
 
     private static bool DictionaryEqual<TKey, TValue>(
         IReadOnlyDictionary<TKey, TValue> left, IReadOnlyDictionary<TKey, TValue> right)

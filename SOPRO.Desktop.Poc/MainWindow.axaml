@@ -57,17 +57,23 @@
           </StackPanel>
           <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="14,2,14,4">
             <TextBlock Classes="poc-caption" VerticalAlignment="Center"
-                       Text="Columna Fila: selección de filas independiente de las celdas. Ctrl alterna; Shift amplía." />
+                       Text="Fila: clic selecciona; arrastra para reordenar. Ctrl alterna; Shift amplía. Para el final, suelta bajo la última fila." />
             <Button Name="BtnMoverFilaArriba" Content="Mover arriba" Padding="10,4" IsEnabled="False" />
             <Button Name="BtnMoverFilaAbajo" Content="Mover abajo" Padding="10,4" IsEnabled="False" />
             <TextBlock Classes="poc-caption" VerticalAlignment="Center"
                        Text="Celdas: Shift/Ctrl seleccionan celdas; Ctrl+C copia TSV; Ctrl+V pega bloques compatibles." />
           </StackPanel>
-          <DataGrid Grid.Row="2" Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
-                    AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"
-                     CanUserReorderColumns="True"
-                    SelectionMode="Single" IsReadOnly="False" RowHeight="32">
-          </DataGrid>
+          <Grid Grid.Row="2" ClipToBounds="True">
+            <DataGrid Name="GridPresupuesto" Classes="poc-grid" Margin="8,4,8,8"
+                      AutoGenerateColumns="False" CanUserResizeColumns="True" CanUserSortColumns="False"
+                      CanUserReorderColumns="True" SelectionMode="Single" IsReadOnly="False" RowHeight="32" />
+            <Canvas Name="RowDragOverlay" IsHitTestVisible="False" ZIndex="10">
+              <Border Name="RowDragIndicator" Height="3" Background="#D97706" IsVisible="False" />
+              <Border Name="RowDragLabel" Background="#D97706" CornerRadius="3" Padding="6,2" IsVisible="False">
+                <TextBlock Name="RowDragLabelText" Foreground="White" FontSize="11" />
+              </Border>
+            </Canvas>
+          </Grid>
         </Grid>
       </Border>
 

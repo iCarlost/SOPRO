@@ -356,8 +356,15 @@ un hallazgo a confirmar por corrida; no una corrección.
   actual inicia la edición conservando el carácter** (`KeySymbol` + `BeginEdit(e)`,
   comportamiento que Avalonia 11.3 no trae). La automatización `UIA-ValidacionGrilla.ps1`
   es **solo de teclado** (prohibido mover/click del mouse); los gestos de clic quedan
-  pendientes de verificación manual, mientras que F2, teclear, Esc y las flechas sí están
-  verificados de forma automatizada.
+   pendientes de verificación manual, mientras que F2, teclear, Esc y las flechas sí están
+   verificados de forma automatizada.
+- **Arrastre explícito de filas desde la columna Fila**: el indicador marca antes/después
+  usando los límites reales de cada `DataGridRow` realizada (no la altura nominal). Los
+  bloques jerárquicos se trasladan completos; se cancela con Esc o al perder captura y se
+  bloquea el inicio si el orden requiere reconciliación. Para dejar una fila al final hay
+  que desplazarla hasta que la última fila del presupuesto esté visible y soltar en su
+  mitad inferior; no existe una zona de drop fuera del viewport ni autoscroll de filas.
+  Los destinos que cambien padres se rechazan en vez de reubicar la fila silenciosamente.
 - **Unidad editable con el mismo criterio que la cantidad**: solo filas concepto con
   matriz; en agrupadores se rechaza con mensaje y sin escritura (mismo comando canónico
   `BudgetTextEditField.Unidad`).

@@ -35,7 +35,17 @@ namespace Sopro.DesktopPoc
         private bool _orderWriteInFlight;
         private bool _orderReconciliationRequired;
         private bool _rowReorderInFlight;
+        private int _rowReorderExecutionCount;
+        internal Func<Task>? RowReorderBeforePersistForProbe { get; set; }
         private bool _rowOrderReconciliationRequired;
+        private IPointer? _rowDragPointer;
+        private PocBudgetRow? _rowDragOrigin;
+        private Point _rowDragStart;
+        private bool _rowDragStarted;
+        private KeyModifiers _rowDragModifiers;
+        private int[] _rowDragSelectedIds = [];
+        private int _rowDragDropIndex = -1;
+        private bool _rowDragInsertBefore;
         private bool _typeReconciliationRequired;
         private bool _budgetEditDispatchPending;
         private bool _closing;
@@ -77,6 +87,18 @@ namespace Sopro.DesktopPoc
             GridPresupuesto.AddHandler(
                 InputElement.PointerPressedEvent,
                 OnRowSelectorPointerPressed,
+                RoutingStrategies.Tunnel);
+            GridPresupuesto.AddHandler(
+                InputElement.PointerMovedEvent,
+                OnRowSelectorPointerMoved,
+                RoutingStrategies.Tunnel);
+            GridPresupuesto.AddHandler(
+                InputElement.PointerReleasedEvent,
+                OnRowSelectorPointerReleased,
+                RoutingStrategies.Tunnel);
+            GridPresupuesto.AddHandler(
+                InputElement.PointerCaptureLostEvent,
+                OnRowSelectorPointerCaptureLost,
                 RoutingStrategies.Tunnel);
 
             BtnElegirOrigen.Click += OnElegirOrigen;
@@ -176,7 +198,8 @@ namespace Sopro.DesktopPoc
                 && !_rowReorderInFlight && !_typeReconciliationRequired;
             // Sin sesión abierta la grilla no admite edición: nada que guardar.
             GridPresupuesto.IsEnabled = !preparando && _controller.IsSessionOpen
-                && !_typeReconciliationRequired && !_budgetEditDispatchPending && !_altaConceptoEnCurso;
+                && !_typeReconciliationRequired && !_budgetEditDispatchPending && !_altaConceptoEnCurso
+                && !_rowReorderInFlight && !_rowOrderReconciliationRequired;
         }
 
         private async void OnElegirOrigen(object? sender, RoutedEventArgs e)
@@ -654,9 +677,223 @@ namespace Sopro.DesktopPoc
                 || !_cellSelection.IsRowSelectorCell(cell))
                 return;
 
-            SeleccionarFilaCompleta(row.ConceptId, e.KeyModifiers.HasFlag(KeyModifiers.Shift),
-                e.KeyModifiers.HasFlag(KeyModifiers.Control));
+            if (_rowOrderReconciliationRequired || _rowReorderInFlight)
+            {
+                Log(_rowOrderReconciliationRequired
+                    ? "No se puede iniciar el arrastre: el orden requiere reconciliación."
+                    : "Espera a que termine el guardado del reordenamiento.");
+                e.Handled = true;
+                return;
+            }
+
+            CancelarArrastreFila();
+            _rowDragOrigin = row;
+            _rowDragStart = e.GetPosition(GridPresupuesto);
+            _rowDragModifiers = e.KeyModifiers;
+            _rowDragSelectedIds = _rowSelection.SelectedIds.ToArray();
+            _rowDragStarted = false;
+            _rowDragPointer = e.Pointer;
+            e.Pointer.Capture(GridPresupuesto);
             e.Handled = true;
+        }
+
+        private void OnRowSelectorPointerMoved(object? sender, PointerEventArgs e)
+        {
+            if (_rowDragPointer != e.Pointer || _rowDragOrigin is null)
+                return;
+
+            var point = e.GetPosition(GridPresupuesto);
+            if (!_rowDragStarted)
+            {
+                var delta = point - _rowDragStart;
+                if (delta.X * delta.X + delta.Y * delta.Y < 25)
+                    return;
+                _rowDragStarted = true;
+            }
+
+            ActualizarDestinoArrastre(point);
+            e.Handled = true;
+        }
+
+        private void OnRowSelectorPointerReleased(object? sender, PointerReleasedEventArgs e)
+        {
+            if (_rowDragPointer != e.Pointer || _rowDragOrigin is null)
+                return;
+
+            var origin = _rowDragOrigin;
+            var didDrag = _rowDragStarted;
+            var dropIndex = _rowDragDropIndex;
+            var insertBefore = _rowDragInsertBefore;
+            var selectedIds = _rowDragSelectedIds;
+            var modifiers = _rowDragModifiers;
+            CancelarArrastreFila();
+            if (didDrag)
+            {
+                e.Handled = true;
+                if (dropIndex >= 0)
+                    MoverFilasPorArrastre(origin, selectedIds, dropIndex, insertBefore);
+                return;
+            }
+
+            SeleccionarFilaCompleta(origin.ConceptId,
+                modifiers.HasFlag(KeyModifiers.Shift),
+                modifiers.HasFlag(KeyModifiers.Control));
+            e.Handled = true;
+        }
+
+        private void OnRowSelectorPointerCaptureLost(object? sender, PointerCaptureLostEventArgs e)
+        {
+            if (_rowDragPointer == e.Pointer)
+                CancelarArrastreFila();
+        }
+
+        private void ActualizarDestinoArrastre(Point point)
+        {
+            _rowDragDropIndex = -1;
+            var rows = GridPresupuesto.GetVisualDescendants().OfType<DataGridRow>()
+                .Where(row => row.DataContext is PocBudgetRow)
+                .Select(row => new
+                {
+                    Index = _rows.IndexOf((PocBudgetRow)row.DataContext!),
+                    Position = row.TranslatePoint(default, RowDragOverlay),
+                    Height = row.Bounds.Height
+                })
+                .Where(row => row.Index >= 0 && row.Position is not null
+                    && row.Height > 0 && double.IsFinite(row.Height))
+                .OrderBy(row => row.Position!.Value.Y)
+                .ToArray();
+            var overlayPoint = GridPresupuesto.TranslatePoint(point, RowDragOverlay);
+            if (overlayPoint is null)
+            {
+                OcultarIndicadorArrastre();
+                return;
+            }
+
+            var target = rows.FirstOrDefault(row =>
+                overlayPoint.Value.Y >= row.Position!.Value.Y
+                && overlayPoint.Value.Y <= row.Position.Value.Y + row.Height);
+            if (target is null)
+            {
+                OcultarIndicadorArrastre();
+                return;
+            }
+
+            var midpoint = target.Position!.Value.Y + target.Height / 2;
+            _rowDragInsertBefore = overlayPoint.Value.Y < midpoint;
+            _rowDragDropIndex = target.Index;
+            var lineY = _rowDragInsertBefore
+                ? target.Position.Value.Y
+                : target.Position.Value.Y + target.Height;
+            RowDragIndicator.Width = Math.Max(40, RowDragOverlay.Bounds.Width - 16);
+            Canvas.SetLeft(RowDragIndicator, 8);
+            Canvas.SetTop(RowDragIndicator, lineY - 1.5);
+            RowDragLabelText.Text = _rowDragInsertBefore ? "Insertar antes" : "Insertar después";
+            RowDragLabel.IsVisible = RowDragIndicator.IsVisible = true;
+            Canvas.SetLeft(RowDragLabel, 12);
+            Canvas.SetTop(RowDragLabel, Math.Max(0, lineY - 24));
+        }
+
+        private void OcultarIndicadorArrastre()
+        {
+            _rowDragDropIndex = -1;
+            RowDragIndicator.IsVisible = false;
+            RowDragLabel.IsVisible = false;
+        }
+
+        private void CancelarArrastreFila()
+        {
+            var pointer = _rowDragPointer;
+            _rowDragPointer = null;
+            _rowDragOrigin = null;
+            _rowDragStarted = false;
+            _rowDragSelectedIds = [];
+            OcultarIndicadorArrastre();
+            if (pointer?.Captured == GridPresupuesto)
+                pointer.Capture(null);
+        }
+
+        private async void MoverFilasPorArrastre(
+            PocBudgetRow origin, IReadOnlyList<int> selectedIds, int targetIndex, bool insertBefore)
+        {
+            if (_rowReorderInFlight || _rowOrderReconciliationRequired
+                || !_controller.IsSessionOpen || !_rows.Contains(origin))
+                return;
+
+            var rows = _rows.ToArray();
+            var originIndex = Array.IndexOf(rows, origin);
+            var indexes = selectedIds.Select(id => Array.FindIndex(rows, row => row.ConceptId == id))
+                .Where(index => index >= 0).ToArray();
+            var selected = selectedIds.Contains(origin.ConceptId) ? indexes : [originIndex];
+            if (selected.Length > 1
+                && (!selected.Contains(originIndex)
+                    || selected.Max() - selected.Min() + 1 != selected.Length))
+                Log("La selección de filas no es contigua o no contiene el origen: se moverá solo la fila origen, como en WinForms.");
+            var hierarchy = rows.Select((row, index) => new BudgetHierarchyRow
+            {
+                RowIndex = index,
+                Tipo = row.Concepto.EsAgrupador ? row.Tipo : "Concepto",
+                HasContent = row.ConceptId > 0,
+                IsConcept = !row.Concepto.EsAgrupador
+            }).ToArray();
+            var block = BudgetGridInteractionService.BuildRowDragBlock(originIndex, selected, hierarchy);
+            if (!block.IsValid || block.Rows.Count == 0)
+                return;
+
+            if (!insertBefore && rows[targetIndex].Concepto.EsAgrupador)
+            {
+                var targetBlock = BudgetHierarchyService.CollectHierarchicalBlock(hierarchy, targetIndex);
+                if (targetBlock.Count > 0)
+                    targetIndex = targetBlock[^1];
+            }
+            var dropIndex = targetIndex;
+            if (targetIndex < block.FirstRow && !insertBefore)
+                dropIndex++;
+            else if (targetIndex > block.LastRow && insertBefore)
+                dropIndex--;
+
+            RowReorderPlanBuilder.Plan plan;
+            try
+            {
+                plan = RowReorderPlanBuilder.Build(rows, selected, originIndex, dropIndex,
+                    _controller.Session!.Project.Id);
+                if (plan.Command is null)
+                    return;
+                if (!MantienePadres(rows, plan.ResultingConceptIds))
+                {
+                    Log("Ese destino cambiaría la jerarquía. El movimiento se canceló para no separar ni reubicar silenciosamente agrupadores; usa los botones para salir del padre.");
+                    return;
+                }
+            }
+            catch (Exception ex)
+            {
+                Log($"No se pudo preparar el arrastre: {ex.Message}");
+                return;
+            }
+            await EjecutarPlanReordenamiento(plan);
+        }
+
+        private static bool MantienePadres(
+            IReadOnlyList<PocBudgetRow> original, IReadOnlyList<int> resultingIds)
+        {
+            static Dictionary<int, int> Parents(IReadOnlyList<PocBudgetRow> rows)
+            {
+                var hierarchy = rows.Select((row, index) => new BudgetHierarchyRow
+                {
+                    RowIndex = index,
+                    Tipo = row.Concepto.EsAgrupador ? row.Tipo : "Concepto",
+                    HasContent = row.ConceptId > 0,
+                    IsConcept = !row.Concepto.EsAgrupador
+                }).ToArray();
+                return rows.Select((row, index) => new KeyValuePair<int, int>(
+                    row.ConceptId,
+                    BudgetHierarchyService.FindParentIndex(hierarchy, index) is var parent && parent >= 0
+                        ? rows[parent].ConceptId : 0)).ToDictionary(pair => pair.Key, pair => pair.Value);
+            }
+
+            var reordered = resultingIds.Select(id => original.First(row => row.ConceptId == id)).ToArray();
+            var before = Parents(original);
+            var after = Parents(reordered);
+            return before.All(pair => after.GetValueOrDefault(pair.Key, -1) == pair.Value);
         }
 
         internal void SeleccionarFilaCompleta(int conceptId, bool extender, bool alternar)
@@ -736,12 +973,22 @@ namespace Sopro.DesktopPoc
             if (plan.Command is null)
                 return;
 
+            await EjecutarPlanReordenamiento(plan);
+        }
+
+        private async Task EjecutarPlanReordenamiento(RowReorderPlanBuilder.Plan plan)
+        {
+            if (plan.Command is null || _rowReorderInFlight)
+                return;
+            _rowReorderExecutionCount++;
             _rowReorderInFlight = true;
             GridPresupuesto.IsEnabled = false;
             EstablecerEstado(preparando: false);
             var sessionGeneration = _sessionGeneration;
             try
             {
+                if (RowReorderBeforePersistForProbe is { } beforePersist)
+                    await beforePersist();
                 var result = await Task.Run(() => BudgetPersistenceService.ExecuteReorderCommand(
                     new SOPRO.Data.Factories.ProjectDbContextFactory(),
                     _controller.CopyPath!, plan.Command));
@@ -816,6 +1063,21 @@ namespace Sopro.DesktopPoc
 
         internal bool OrdenColumnasOcupado => _orderCommitScheduled || _orderWriteInFlight;
         internal bool ReordenamientoFilasOcupado => _rowReorderInFlight;
+        internal bool RowDragIndicatorVisibleForProbe => RowDragIndicator.IsVisible;
+        internal bool RowDragLabelVisibleForProbe => RowDragLabel.IsVisible;
+        internal string? RowDragLabelTextForProbe => RowDragLabelText.Text;
+        internal int RowReorderExecutionCountForProbe => _rowReorderExecutionCount;
+        internal bool RowOrderReconciliationRequiredForProbe => _rowOrderReconciliationRequired;
+        internal void MarkRowOrderReconciliationRequiredForProbe() => _rowOrderReconciliationRequired = true;
+        internal void ClearRowOrderReconciliationRequiredForProbe() => _rowOrderReconciliationRequired = false;
+        internal void LoseRowDragCaptureForProbe()
+        {
+            if (_rowDragPointer is { } pointer)
+            {
+                OnRowSelectorPointerCaptureLost(this, new PointerCaptureLostEventArgs(this, pointer));
+                pointer.Capture(null);
+            }
+        }
         internal bool EdicionPresupuestoPendiente => _budgetEditDispatchPending;
         internal int SeleccionesTipoPorRaton => _typeOptionMouseSelectionCount;
         internal void ProgramarEdicionPendienteParaPrueba(Action edit)
@@ -1427,6 +1689,13 @@ namespace Sopro.DesktopPoc
         /// </summary>
         private void OnGridKeyDown(object? sender, KeyEventArgs e)
         {
+            if (e.Key == Key.Escape && _rowDragPointer is not null)
+            {
+                CancelarArrastreFila();
+                e.Handled = true;
+                return;
+            }
+
             if ((e.Key is Key.C or Key.V) && e.KeyModifiers == KeyModifiers.Control)
             {
                 // El editor conserva Ctrl+C/Ctrl+V nativos del TextBox.
