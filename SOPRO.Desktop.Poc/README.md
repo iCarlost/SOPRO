@@ -157,9 +157,14 @@ celdas realizadas de la ventana de la PoC y comprueba clase visual marcada para 
 horizontal contra los encabezados visibles, conserva solo IDs lógicos, y vuelve a aplicar clases
 a las celdas realizadas al cambiar selección, al cambiar celda actual o al desplazarse.
 El arrastre captura el puntero mientras se mantiene pulsado; al salir por arriba/abajo del
-viewport usa `ScrollViewer.Offset` público para avanzar por pasos y extiende el rango sobre
-las filas/celdas realizadas. Soltar, perder captura o dejar de detectar el botón detiene el
-temporizador y libera la captura; un clic Ctrl alterna celdas sin iniciar un arrastre que
+viewport el `DispatcherTimer` usa `DataGrid.ScrollIntoView` con identidad de fila y recalcula
+el destino sobre las filas realmente visibles. Las zonas se validan antes de mostrar el
+indicador; se rechazan destinos no-op, ciclos, cambios de padres fuera del bloque, destinos
+interiores incompatibles y niveles de agrupador fuera del catálogo. El arrastre conserva el
+plan exacto que mostró el indicador; si la vista/dataset cambia, se invalida en vez de
+replanear al soltar. El hit-test se limita al viewport horizontal/vertical; una liberación
+tras autoscroll usa solo la posición proyectada que sigue visible. Soltar, perder captura o
+dejar de detectar el botón detiene el temporizador y libera la captura; un clic Ctrl alterna celdas sin iniciar un arrastre que
 borre la selección discontinua. La actualización de celda actual no reemplaza la selección
 mientras un editor de texto tiene foco.
 También valida el reordenamiento de `DisplayIndex` al copiar/pegar TSV y un bloque
@@ -168,11 +173,12 @@ persistida, totales recalculados y rechazo atómico de lotes inválidos mediante
 simulado. No usa ventana visible ni entrada del sistema operativo.
 
 **Límites no demostrados:** el headless no es una ventana del sistema y no valida el aspecto final
-del renderizador, autoscroll real durante arrastre ni reciclaje visual bajo desplazamiento
-prolongado/filas numerosas. El nuevo paso headless de arrastre solo comprueba el rango lógico
-entre celdas realizadas y que persiste tras liberar captura; no simula salida del viewport ni
-espera ticks de autoscroll. La validación visual/manual del autoscroll queda para evaluación
-del usuario. Tampoco se demuestra coordinación de doble clic/F2/tecleo con una selección extendida.
+del renderizador ni la cadencia automática del `DispatcherTimer`: Avalonia.Headless no avanzó
+expiraciones temporizadas (0 ticks automáticos incluso tras `ForceRenderTimerTick(4)`). El probe
+genera los eventos reales de puntero del framework, activa el timer, bombea varias veces el
+callback de autoscroll y verifica desplazamiento, reciclaje/destino, zonas y cancelaciones; no
+demuestra que el reloj temporizado de producción despache esos ticks en tiempo real. Tampoco se
+demuestra coordinación de doble clic/F2/tecleo con una selección extendida.
 DataGrid aún conserva su selección de filas subyacente; la selección de celdas es una capa visual
 separada. El pegado no se amplió: Ctrl+V sigue aceptando únicamente la ruta existente de una
 columna compatible y rechaza bloques TSV incompatibles de forma atómica. No se debe afirmar
@@ -359,12 +365,17 @@ un hallazgo a confirmar por corrida; no una corrección.
    pendientes de verificación manual, mientras que F2, teclear, Esc y las flechas sí están
    verificados de forma automatizada.
 - **Arrastre explícito de filas desde la columna Fila**: el indicador marca antes/después
-  usando los límites reales de cada `DataGridRow` realizada (no la altura nominal). Los
-  bloques jerárquicos se trasladan completos; se cancela con Esc o al perder captura y se
-  bloquea el inicio si el orden requiere reconciliación. Para dejar una fila al final hay
-  que desplazarla hasta que la última fila del presupuesto esté visible y soltar en su
-  mitad inferior; no existe una zona de drop fuera del viewport ni autoscroll de filas.
-  Los destinos que cambien padres se rechazan en vez de reubicar la fila silenciosamente.
+  usando los límites reales de cada `DataGridRow` realizada (no la altura nominal).
+  En agrupadores, las zonas son antes, dentro (primer hijo, solo si el nivel del destino
+  es menor) y después del bloque jerárquico completo. La liberación usa solo el destino
+  válido cuya línea sigue visible; una transición a zona inválida/oculta borra ese destino
+  y no escribe. Se conservan el tipo y los padres internos del bloque; no se reparentan
+  filas fuera del bloque efectivo. Se cancela con Esc o al perder captura y se bloquea el
+  inicio si el orden requiere reconciliación. El autoscroll de filas solo se activa cuando
+  el puntero rebasa por arriba/abajo el viewport realizado; dentro del viewport no se
+  desplaza automáticamente, para que las zonas de drop sigan correspondiendo a la fila
+  apuntada. Para alcanzar el final, mantén el arrastre fuera del borde inferior hasta
+  desplazar la última fila a la vista.
 - **Unidad editable con el mismo criterio que la cantidad**: solo filas concepto con
   matriz; en agrupadores se rechaza con mensaje y sin escritura (mismo comando canónico
   `BudgetTextEditField.Unidad`).

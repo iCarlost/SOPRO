@@ -57,7 +57,7 @@
           </StackPanel>
           <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="8" Margin="14,2,14,4">
             <TextBlock Classes="poc-caption" VerticalAlignment="Center"
-                       Text="Fila: clic selecciona; arrastra para reordenar. Ctrl alterna; Shift amplía. Para el final, suelta bajo la última fila." />
+                       Text="Fila: clic selecciona; arrastra para reordenar. Agrupadores: antes, dentro o después del bloque. Ctrl alterna; Shift amplía. Autoscroll al rebasar el viewport." />
             <Button Name="BtnMoverFilaArriba" Content="Mover arriba" Padding="10,4" IsEnabled="False" />
             <Button Name="BtnMoverFilaAbajo" Content="Mover abajo" Padding="10,4" IsEnabled="False" />
             <TextBlock Classes="poc-caption" VerticalAlignment="Center"
